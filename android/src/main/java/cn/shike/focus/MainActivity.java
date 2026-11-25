@@ -5,13 +5,19 @@ import android.app.*;
 import android.content.pm.PackageManager;
 import android.content.*;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.util.*;
 import java.time.LocalDate;
-import java.text.SimpleDateFormat;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
 
 public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -19,15 +25,28 @@ public class MainActivity extends Activity {
     private String tab="首页";
     private JSONObject data;
     private LinearLayout body;
+    private static final int INK = 0xff171a1f;
+    private static final int MUTED = 0xff526078;
+    private static final int BLUE = 0xff3656e4;
+    private static final int TINT = 0xffedf1ff;
+    private static final int MINT = 0xffdaf7ec;
     private TextView clock;
+    private FocusDial dial;
+    private FocusOverview overview;
+    private boolean monthly;
+    private int periodOffset;
+    private int calendarOffset;
+    private boolean historyOpen;
+    private int historyLimit = 30;
+    private LocalDate reportDay;
     private int selected=1500;
     private boolean shortTest;
     private String recordId;
     private String habitId;
-    private LocalDate renderedHabitDate;
+    private LocalDate renderedDate;
     private AlertDialog habitDialog;
 
-    private LocalDate habitDate() {
+    private LocalDate localToday() {
         String override = getPackageName().endsWith(".acceptance")
                 ? getIntent().getStringExtra("habit_date") : null;
         return override == null ? LocalDate.now() : LocalDate.parse(override);
@@ -40,7 +59,18 @@ public class MainActivity extends Activity {
     };
 
     private final Runnable tick=new Runnable(){
-        public void run(){ if(session()!=null && !session().optBoolean("paused") && remaining()==0){settleIfDue();render();} else if(renderedHabitDate!=null && !renderedHabitDate.equals(habitDate()) && habitDialog==null) render(); else if(clock!=null) clock.setText(format(remaining())); handler.postDelayed(this,200); }
+        public void run() {
+            JSONObject active = session();
+            if (active != null && !active.optBoolean("paused") && remaining() == 0) {
+                settleIfDue();
+                render();
+            } else if (renderedDate != null && !renderedDate.equals(localToday()) && habitDialog == null) {
+                render();
+            } else if (clock != null) {
+                updateDial();
+            }
+            handler.postDelayed(this, 250);
+        }
     };
     private void put(JSONObject object, String key, Object value) {
         FocusAlarm.put(object, key, value);
@@ -50,11 +80,41 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         shortTest=getIntent().getBooleanExtra("acceptance",false);
         data = FocusAlarm.load(this);
-        if(b!=null){tab=b.getString("tab","首页");selected=b.getInt("seconds",1500);recordId=b.getString("recordId");habitId=b.getString("habitId");}
-        else openRecord(getIntent());
-        getWindow().setStatusBarColor(0xff273459);render();
+        if (b == null) {
+            openRecord(getIntent());
+        } else {
+            tab = b.getString("tab", "首页");
+            selected = b.getInt("seconds", 1500);
+            recordId = b.getString("recordId");
+            habitId = b.getString("habitId");
+            monthly = b.getBoolean("monthly");
+            periodOffset = b.getInt("periodOffset");
+            calendarOffset = b.getInt("calendarOffset");
+            historyOpen = b.getBoolean("historyOpen");
+            historyLimit = b.getInt("historyLimit", 30);
+            String day = b.getString("reportDay");
+            reportDay = day == null ? null : LocalDate.parse(day);
+        }
+        getWindow().setStatusBarColor(0xfff7f9fc);
+        getWindow().setNavigationBarColor(0xffffffff);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        render();
     }
-    protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("tab",tab);b.putInt("seconds",selected);b.putString("recordId",recordId);b.putString("habitId",habitId);}
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("tab", tab);
+        state.putInt("seconds", selected);
+        state.putString("recordId", recordId);
+        state.putString("habitId", habitId);
+        state.putBoolean("monthly", monthly);
+        state.putInt("periodOffset", periodOffset);
+        state.putInt("calendarOffset", calendarOffset);
+        state.putBoolean("historyOpen", historyOpen);
+        state.putInt("historyLimit", historyLimit);
+        if (reportDay != null) state.putString("reportDay", reportDay.toString());
+    }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -64,7 +124,10 @@ public class MainActivity extends Activity {
     }
     private void openRecord(Intent intent) {
         recordId = intent.getStringExtra(FocusAlarm.RECORD_ID);
-        if (recordId != null) tab = "统计";
+        if (recordId != null) {
+            tab = "统计";
+            reportDay = null;
+        }
     }
     @Override protected void onResume() {
         super.onResume();
@@ -122,24 +185,98 @@ public class MainActivity extends Activity {
         }
     }
     private String format(long ms){long sec=(ms+999)/1000;return String.format(Locale.ROOT,"%02d:%02d",sec/60,sec%60);}
-    private String day(long time){return new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date(time));}
-    private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+.5);}
-    private TextView label(String text,int size){
-        TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(0xff1b2743);v.setPadding(0,dp(8),0,dp(8));body.addView(v);return v;
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
-    private void button(String name,Runnable action){
-        Button v=new Button(this);v.setAllCaps(false);v.setText(name);v.setOnClickListener(w->action.run());body.addView(v);
+
+    private GradientDrawable surface(int color, int radius) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(color);
+        background.setCornerRadius(dp(radius));
+        return background;
     }
-    private void summary(boolean details){
-        JSONObject records=data.optJSONObject("records");long total=0;int count=0;
-        List<JSONObject> today=new ArrayList<>();
-        for(Iterator<String> it=records.keys();it.hasNext();){
-            JSONObject r=records.optJSONObject(it.next());if(!day(r.optLong("ended")).equals(day(System.currentTimeMillis())))continue;
-            total+=r.optLong("actual");if(r.optBoolean("complete"))count++;today.add(r);
-        }
-        label("今日专注 "+format(total)+"　完成 "+count+" 次",20);
-        if(details){label("今日记录 "+today.size()+" 条",17);today.sort((a,b)->Long.compare(b.optLong("ended"),a.optLong("ended")));
-            for(JSONObject r:today)label(r.optString("task")+"　"+format(r.optLong("actual"))+"　"+(r.optBoolean("complete")?"已完成":"提前结束"),16);}
+
+    private TextView label(String text, int size) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(INK);
+        view.setPadding(0, dp(7), 0, dp(7));
+        body.addView(view);
+        return view;
+    }
+
+    private Button control(String name, Runnable action, boolean primary) {
+        Button view = new Button(this);
+        view.setAllCaps(false);
+        view.setText(name);
+        view.setTextColor(primary ? 0xffffffff : BLUE);
+        view.setBackground(surface(primary ? BLUE : TINT, 12));
+        view.setMinHeight(dp(48));
+        view.setPadding(dp(10), dp(6), dp(10), dp(6));
+        view.setOnClickListener(ignored -> action.run());
+        return view;
+    }
+
+    private void button(String name, Runnable action) { addButton(name, action, false); }
+
+    private void addButton(String name, Runnable action, boolean primary) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(8);
+        body.addView(control(name, action, primary), params);
+    }
+
+    private LinearLayout row() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        body.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return row;
+    }
+
+    private void rowControl(LinearLayout row, String name, Runnable action, boolean selected, boolean enabled) {
+        Button view = control(name, action, selected);
+        view.setEnabled(enabled);
+        if (!enabled) view.setAlpha(.48f);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMargins(dp(3), dp(3), dp(3), dp(6));
+        row.addView(view, params);
+    }
+
+    private String durationText(long duration) {
+        long seconds = (duration + 999) / 1000;
+        long hours = seconds / 3600;
+        return (hours == 0 ? "" : hours + " 小时 ") + (seconds / 60 % 60) + " 分 " + (seconds % 60) + " 秒";
+    }
+
+    private void todaySummary() {
+        FocusOverview.Totals totals = overview.day(localToday()).totals;
+        label("今日专注 " + format(totals.duration) + "　完成 " + totals.completed + " 次", 19);
+    }
+
+    private void updateDial() {
+        long left = remaining();
+        JSONObject active = session();
+        float progress = active == null ? 1 : Math.min(1, (float) left / Math.max(1, active.optLong("target")));
+        dial.setProgress(progress);
+        String text = format(left);
+        if (!text.contentEquals(clock.getText())) clock.setText(text);
+    }
+
+    private void showDial() {
+        FrameLayout frame = new FrameLayout(this);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(200), dp(200));
+        params.gravity = Gravity.CENTER_HORIZONTAL;
+        params.setMargins(0, dp(11), 0, dp(15));
+        body.addView(frame, params);
+        dial = new FocusDial(this);
+        frame.addView(dial, new FrameLayout.LayoutParams(-1, -1));
+        clock = new TextView(this);
+        clock.setGravity(Gravity.CENTER);
+        clock.setTextColor(INK);
+        clock.setTextSize(43);
+        clock.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        frame.addView(clock, new FrameLayout.LayoutParams(-1, -1));
+        updateDial();
     }
     private void home(){
         JSONObject s=session();String task=data.optString("task","机器学习复习");
@@ -147,10 +284,11 @@ public class MainActivity extends Activity {
             button("当前任务 · "+task,()->new AlertDialog.Builder(this).setTitle("选择任务").setItems(new String[]{"机器学习复习","阅读","自由专注"},(dlg,i)->{put(data,"task",new String[]{"机器学习复习","阅读","自由专注"}[i]);save();render();}).show());
             button("时长 · "+format(selected*1000L),()->new AlertDialog.Builder(this).setTitle("选择时长").setItems(shortTest?new String[]{"25 分钟","45 分钟","30 秒验收"}:new String[]{"25 分钟","45 分钟"},(dlg,i)->{selected=new int[]{1500,2700,30}[i];render();}).show());
         }else label(s.optString("task")+" · "+(s.optBoolean("paused")?"已暂停":"正在专注"),18);
-        clock=label(format(remaining()),54);clock.setGravity(Gravity.CENTER);clock.setTypeface(Typeface.MONOSPACE);
-        button(s==null?"开始专注":s.optBoolean("paused")?"继续专注":"暂停",this::toggle);
+        showDial();
+        addButton(s==null?"开始专注":s.optBoolean("paused")?"继续专注":"暂停",this::toggle,true);
         if(s!=null)button("提前结束",()->new AlertDialog.Builder(this).setMessage("保存已专注的时间并结束？").setNegativeButton("取消",null).setPositiveButton("结束",(dlg,i)->{if(!settleIfDue())interruptSession();render();}).show());
-        summary(false);
+        todaySummary();
+        button("查看统计", () -> selectTab("统计"));
         habitsOverview(false);
     }
 
@@ -163,7 +301,7 @@ public class MainActivity extends Activity {
 
     private void habitsOverview(boolean full) {
         Habits habits = new Habits(data);
-        LocalDate date = habitDate();
+        LocalDate date = localToday();
         List<JSONObject> active = habits.list(false);
         int done = 0;
         for (JSONObject habit : active) {
@@ -172,7 +310,7 @@ public class MainActivity extends Activity {
         label("今日已完成 " + done + "/" + active.size() + " 项", 20);
         if (full) {
             label("今日习惯", 18);
-            button("新建习惯", () -> editHabit(null, ""));
+            addButton("新建习惯", () -> editHabit(null, ""), true);
         }
         int visible = full ? active.size() : Math.min(3, active.size());
         for (int i = 0; i < visible; i++) {
@@ -196,7 +334,7 @@ public class MainActivity extends Activity {
         button(habit.optString("name") + (completed ? " · 撤销打卡" : " · 打卡"), () -> {
             data = FocusAlarm.load(this);
             Habits current = new Habits(data);
-            current.toggle(current.get(id), habitDate());
+            current.toggle(current.get(id), localToday());
             save();
             render();
         });
@@ -241,7 +379,7 @@ public class MainActivity extends Activity {
             return;
         }
         String name = habit.optString("name");
-        LocalDate date = habitDate();
+        LocalDate date = localToday();
         label(name, 23);
         if (habit.optBoolean("archived")) {
             label("已归档", 17);
@@ -268,6 +406,210 @@ public class MainActivity extends Activity {
         for (String day : history) label(day + " · 已打卡", 16);
         button("返回习惯列表", () -> openHabit(null));
     }
+    private void changePeriod(boolean month) {
+        if (monthly == month) return;
+        monthly = month;
+        periodOffset = 0;
+        render();
+    }
+
+    private void movePeriod(int change) {
+        periodOffset += change;
+        render();
+    }
+
+    private void stats() {
+        LocalDate today = localToday();
+        LocalDate first = monthly
+                ? today.withDayOfMonth(1).plusMonths(periodOffset)
+                : today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(periodOffset);
+        LocalDate end = monthly ? first.plusMonths(1) : first.plusWeeks(1);
+        LinearLayout modes = row();
+        rowControl(modes, "周统计", () -> changePeriod(false), !monthly, true);
+        rowControl(modes, "月统计", () -> changePeriod(true), monthly, true);
+        LinearLayout periods = row();
+        rowControl(periods, monthly ? "上个月" : "上一周", () -> movePeriod(-1), false, true);
+        rowControl(periods, monthly ? "下个月" : "下一周", () -> movePeriod(1), false, periodOffset < 0);
+        label(first + " 至 " + end.minusDays(1), 16).setTextColor(MUTED);
+        showTotals(overview.between(first, end));
+        label(monthly ? "每日专注趋势 · 按 7 天分组" : "每日专注趋势", 18);
+        trend(first, end);
+        label("日期明细", 18);
+        boolean found = false;
+        for (LocalDate date = end.minusDays(1); !date.isBefore(first); date = date.minusDays(1)) {
+            FocusOverview.Day day = overview.day(date);
+            if (!day.sessions.isEmpty() || day.totals.checkIns > 0) {
+                LocalDate selectedDate = date;
+                button(date + " · " + durationText(day.totals.duration) + " · 打卡 " + day.totals.checkIns + " 次",
+                        () -> showDay(selectedDate));
+                found = true;
+            }
+        }
+        if (!found) label("这一段时间还没有记录", 15).setTextColor(MUTED);
+    }
+
+    private void showTotals(FocusOverview.Totals totals) {
+        TextView duration = label("专注时长 " + durationText(totals.duration), 23);
+        duration.setTypeface(Typeface.DEFAULT_BOLD);
+        label("完成专注 " + totals.completed + " 次 · 习惯打卡 " + totals.checkIns + " 次", 15)
+                .setTextColor(MUTED);
+    }
+
+    private void trend(LocalDate first, LocalDate end) {
+        int step = monthly ? 7 : 1;
+        List<Long> durations = new ArrayList<>();
+        List<String> captions = new ArrayList<>();
+        long highest = 1;
+        for (LocalDate start = first; start.isBefore(end); start = start.plusDays(step)) {
+            LocalDate stop = start.plusDays(step);
+            if (stop.isAfter(end)) stop = end;
+            long duration = overview.between(start, stop).duration;
+            durations.add(duration);
+            highest = Math.max(highest, duration);
+            captions.add(monthly ? start.getDayOfMonth() + "–" + stop.minusDays(1).getDayOfMonth()
+                    : weekdays()[start.getDayOfWeek().getValue() - 1]);
+        }
+        LinearLayout chart = row();
+        chart.setBackground(surface(0xffffffff, 16));
+        chart.setPadding(dp(8), dp(12), dp(8), dp(8));
+        for (int i = 0; i < durations.size(); i++) {
+            long duration = durations.get(i);
+            LinearLayout column = new LinearLayout(this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setGravity(Gravity.CENTER_HORIZONTAL);
+            column.setContentDescription(captions.get(i) + " " + durationText(duration));
+            column.setFocusable(true);
+            chart.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
+            FrameLayout track = new FrameLayout(this);
+            track.setBackground(surface(TINT, 8));
+            column.addView(track, new LinearLayout.LayoutParams(dp(18), dp(86)));
+            if (duration > 0) {
+                View bar = new View(this);
+                bar.setBackground(surface(0xff4b6bfb, 8));
+                int height = Math.max(dp(4), (int) Math.round(dp(86) * (double) duration / highest));
+                track.addView(bar, new FrameLayout.LayoutParams(-1, height, Gravity.BOTTOM));
+            }
+            TextView caption = new TextView(this);
+            caption.setText(captions.get(i));
+            caption.setTextColor(MUTED);
+            caption.setTextSize(11);
+            caption.setPadding(0, dp(5), 0, 0);
+            column.addView(caption);
+        }
+    }
+
+    private String[] weekdays() { return new String[]{"一", "二", "三", "四", "五", "六", "日"}; }
+
+    private void showDay(LocalDate date) {
+        reportDay = date;
+        render();
+    }
+
+    private void dayDetails() {
+        FocusOverview.Day day = overview.day(reportDay);
+        label(reportDay + " · 日期明细", 22);
+        showTotals(day.totals);
+        label("专注记录 " + day.sessions.size() + " 条", 18);
+        sessionList(day.sessions, day.sessions.size(), false);
+        label("已打卡习惯", 18);
+        if (day.habits.isEmpty()) label("当天没有打卡记录", 15).setTextColor(MUTED);
+        for (String habit : day.habits) label(habit, 16);
+        button("返回" + tab, () -> {
+            reportDay = null;
+            render();
+        });
+    }
+
+    private void growth() {
+        YearMonth month = YearMonth.from(localToday()).plusMonths(calendarOffset);
+        label(month.getYear() + " 年 " + month.getMonthValue() + " 月 · 成长日历", 20);
+        LinearLayout controls = row();
+        rowControl(controls, "上月日历", () -> { calendarOffset--; render(); }, false, true);
+        rowControl(controls, "下月日历", () -> { calendarOffset++; render(); }, false, calendarOffset < 0);
+        LinearLayout header = row();
+        for (String weekday : weekdays()) header.addView(calendarText(weekday), new LinearLayout.LayoutParams(0, dp(30), 1));
+        int leading = month.atDay(1).getDayOfWeek().getValue() - 1;
+        int rows = (leading + month.lengthOfMonth() + 6) / 7;
+        for (int week = 0; week < rows; week++) {
+            LinearLayout days = row();
+            for (int slot = 0; slot < 7; slot++) {
+                int number = week * 7 + slot - leading + 1;
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(46), 1);
+                params.setMargins(dp(2), dp(2), dp(2), dp(2));
+                if (number < 1 || number > month.lengthOfMonth()) {
+                    days.addView(new View(this), params);
+                    continue;
+                }
+                LocalDate date = month.atDay(number);
+                FocusOverview.Totals totals = overview.day(date).totals;
+                TextView cell = calendarText(String.valueOf(number));
+                cell.setBackground(surface(totals.hasActivity() ? MINT : 0xffffffff, 9));
+                if (date.equals(localToday())) cell.setTypeface(Typeface.DEFAULT_BOLD);
+                cell.setContentDescription(date + (totals.hasActivity() ? " 有记录" : " 无记录"));
+                cell.setEnabled(!date.isAfter(localToday()));
+                cell.setFocusable(cell.isEnabled());
+                if (cell.isEnabled()) cell.setOnClickListener(view -> showDay(date));
+                else cell.setAlpha(.48f);
+                days.addView(cell, params);
+            }
+        }
+        label("绿色日期有记录，点击日期查看", 13).setTextColor(MUTED);
+        label("成长里程碑", 20);
+        FocusOverview.Totals total = overview.all();
+        milestone("第一次专注", total.completed, 1, "次");
+        milestone("累计专注 10 次", total.completed, 10, "次");
+        milestone("累计专注 1 小时", total.duration / 60000, 60, "分钟");
+        milestone("累计习惯打卡 10 次", total.checkIns, 10, "次");
+    }
+
+    private TextView calendarText(String value) {
+        TextView view = new TextView(this);
+        view.setGravity(Gravity.CENTER);
+        view.setTextColor(INK);
+        view.setTextSize(14);
+        view.setText(value);
+        return view;
+    }
+
+    private void milestone(String title, long progress, int goal, String unit) {
+        TextView card = label(title + "   " + (progress >= goal ? "已达成" : progress + "/" + goal + " " + unit), 16);
+        card.setBackground(surface(progress >= goal ? MINT : 0xffffffff, 12));
+        card.setPadding(dp(14), dp(11), dp(14), dp(11));
+        ((LinearLayout.LayoutParams) card.getLayoutParams()).bottomMargin = dp(8);
+    }
+
+    private void profile() {
+        if (historyOpen) {
+            label("全部专注记录", 22);
+            label("共 " + overview.history.size() + " 条", 15).setTextColor(MUTED);
+            sessionList(overview.history, Math.min(historyLimit, overview.history.size()), true);
+            if (overview.history.size() > historyLimit) {
+                button("加载更多记录", () -> { historyLimit += 30; render(); });
+            }
+            button("返回我的", () -> { historyOpen = false; render(); });
+            return;
+        }
+        label("本地专注档案", 20);
+        showTotals(overview.all());
+        addButton("专注历史", () -> { historyOpen = true; historyLimit = 30; render(); }, true);
+    }
+
+    private String timestamp(JSONObject record) {
+        return Instant.ofEpochMilli(record.optLong("ended")).atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+    }
+
+    private void sessionList(List<JSONObject> sessions, int limit, boolean showDate) {
+        if (sessions.isEmpty()) label("没有专注记录", 15).setTextColor(MUTED);
+        for (int i = 0; i < limit; i++) {
+            JSONObject item = sessions.get(i);
+            String status = item.optBoolean("complete") ? "已完成" : "提前结束";
+            String text = (showDate ? timestamp(item) + "\n" : "")
+                    + item.optString("task") + " · " + format(item.optLong("actual")) + " · " + status;
+            button(text, () -> { recordId = item.optString("id"); render(); });
+        }
+    }
+
     private void recordDetails() {
         JSONObject record = data.optJSONObject("records").optJSONObject(recordId);
         label("专注记录详情", 25);
@@ -276,31 +618,86 @@ public class MainActivity extends Activity {
         } else {
             label(record.optString("task"), 20);
             label("专注时长 " + format(record.optLong("actual")), 18);
+            label("结束时间 " + timestamp(record), 16);
             label(record.optBoolean("complete") ? "已完成" : "提前结束", 16);
         }
-        button("返回统计", () -> { recordId = null; render(); });
+        String source = reportDay != null ? "日期明细" : ("我的".equals(tab) ? "专注历史" : tab);
+        button("返回" + source, () -> { recordId = null; render(); });
     }
+
+    private void selectTab(String name) {
+        tab = name;
+        recordId = null;
+        habitId = null;
+        reportDay = null;
+        historyOpen = false;
+        settleIfDue();
+        render();
+    }
+
     @Override public void onBackPressed() {
-        if ("打卡".equals(tab) && habitId != null) {
-            openHabit(null);
-        } else if (recordId != null) {
+        if (recordId != null) {
             recordId = null;
             render();
-        } else super.onBackPressed();
-    }
-    private void render(){
-        renderedHabitDate = "首页".equals(tab) || "打卡".equals(tab) ? habitDate() : null;
-        clock=null;LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(0xfff7f9fc);setContentView(root);
-        ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(20),dp(20),dp(20),dp(20));scroll.addView(body);
-        label("拾刻  SHIKE",14);label(tab,28).setTypeface(Typeface.DEFAULT_BOLD);
-        switch(tab){
-            case "首页":home();break;
-            case "打卡":if(habitId==null)habitsOverview(true);else habitDetails();break;
-            case "统计":if(recordId!=null)recordDetails();else summary(true);break;
-            case "成长":label("今天的投入",18);summary(false);break;
-            default:label("本地专注档案",18);summary(true);
+        } else if (reportDay != null) {
+            reportDay = null;
+            render();
+        } else if ("打卡".equals(tab) && habitId != null) {
+            openHabit(null);
+        } else if (historyOpen) {
+            historyOpen = false;
+            render();
+        } else if (!"首页".equals(tab)) {
+            selectTab("首页");
+        } else {
+            super.onBackPressed();
         }
-        LinearLayout nav=new LinearLayout(this);root.addView(nav);
-        for(String name:tabs){Button v=new Button(this);v.setText(name);v.setPadding(0,0,0,0);v.setTextColor(name.equals(tab)?0xff405bd9:0xff525d70);nav.addView(v,new LinearLayout.LayoutParams(0,dp(56),1));v.setOnClickListener(w->{tab=name;recordId=null;habitId=null;settleIfDue();render();});}
+    }
+
+    private void render() {
+        renderedDate = localToday();
+        clock = null;
+        dial = null;
+        overview = new FocusOverview(data);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xfff7f9fc);
+        setContentView(root);
+        ScrollView scroll = new ScrollView(this);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(14), dp(20), dp(20));
+        scroll.addView(body);
+        label("拾刻  SHIKE", 13).setTextColor(BLUE);
+        label(tab, 29).setTypeface(Typeface.DEFAULT_BOLD);
+        if (recordId != null) {
+            recordDetails();
+        } else if (reportDay != null) {
+            dayDetails();
+        } else {
+            switch (tab) {
+                case "首页": home(); break;
+                case "打卡": if (habitId == null) habitsOverview(true); else habitDetails(); break;
+                case "统计": stats(); break;
+                case "成长": growth(); break;
+                default: profile(); break;
+            }
+        }
+
+        LinearLayout nav = new LinearLayout(this);
+        nav.setBackgroundColor(0xffffffff);
+        nav.setPadding(dp(6), dp(6), dp(6), dp(6));
+        root.addView(nav);
+        for (String name : tabs) {
+            Button view = control(name, () -> selectTab(name), false);
+            boolean active = name.equals(tab);
+            view.setTextColor(active ? BLUE : MUTED);
+            view.setBackground(surface(active ? TINT : 0xffffffff, 11));
+            view.setSelected(active);
+            view.setPadding(0, 0, 0, 0);
+            nav.addView(view, new LinearLayout.LayoutParams(0, dp(50), 1));
+        }
     }
 }

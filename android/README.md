@@ -1,6 +1,6 @@
 # 拾刻 Android 首轮构建
 
-本地原生 Java 工程，包名 cn.shike.focus，构建版本 0.3（3）。使用 Android SDK 37.0、Build Tools 36.0.0、Android Studio JBR 和 PowerShell 7。从仓库根目录执行以下命令。
+本地原生 Java 工程，包名 cn.shike.focus，构建版本 0.4（4）。使用 Android SDK 37.0、Build Tools 36.0.0、Android Studio JBR 和 PowerShell 7。从仓库根目录执行以下命令。
 
 ~~~powershell
 ./android/build.ps1 -Sdk D:/software/Android/SDK -Jdk D:/software/AndroidStudio/jbr
