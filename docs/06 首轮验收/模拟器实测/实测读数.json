@@ -1,0 +1,27 @@
+{
+  "device": "emulator-5554",
+  "api": 37,
+  "apk_sha256": "8e42cf171c2dda5710b658683188cd670544d44651454fcfbc9f7e97d29fea29",
+  "home_before": "今日专注 00:00　完成 0 次",
+  "stats_before": "今日专注 00:00　完成 0 次",
+  "paused_before": "00:28",
+  "paused_after": "00:28",
+  "pause_seconds": 11.09,
+  "screen_off_confirmed": true,
+  "return_reading": "00:13",
+  "expected_at_dump_end": 10.5,
+  "home_after": "今日专注 00:30　完成 1 次",
+  "stats_after": "今日专注 00:30　完成 1 次",
+  "after_restart": [
+    "拾刻  SHIKE",
+    "统计",
+    "今日专注 00:30　完成 1 次",
+    "今日记录 1 条",
+    "机器学习复习　00:30　已完成",
+    "首页",
+    "打卡",
+    "统计",
+    "成长",
+    "我的"
+  ]
+}

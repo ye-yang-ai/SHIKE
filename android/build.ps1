@@ -1,0 +1,19 @@
+param([string]$Sdk=$env:ANDROID_HOME,[string]$Jdk=$env:JAVA_HOME)
+$ErrorActionPreference='Stop'
+$PSNativeCommandUseErrorActionPreference=$true
+if(!$Sdk -or !$Jdk){throw '请通过 -Sdk 和 -Jdk 指定 Android SDK 和 JDK。'}
+$env:JAVA_HOME=$Jdk
+$bt=Join-Path $Sdk 'build-tools/36.0.0'
+$platform=Join-Path $Sdk 'platforms/android-37.0/android.jar'
+$out=Join-Path $PSScriptRoot 'build'
+$classes=Join-Path $out 'classes'
+New-Item -Force -ItemType Directory $classes | Out-Null
+& "$bt/aapt2.exe" link -I $platform --manifest "$PSScriptRoot/src/main/AndroidManifest.xml" -o "$out/base.apk"
+& "$Jdk/bin/javac.exe" -encoding UTF-8 --release 8 -classpath $platform -d $classes "$PSScriptRoot/src/main/java/cn/shike/focus/MainActivity.java"
+& "$Jdk/bin/jar.exe" cf "$out/classes.jar" -C $classes .
+& "$bt/d8.bat" --lib $platform --min-api 26 --output $out "$out/classes.jar"
+& "$Jdk/bin/jar.exe" uf "$out/base.apk" -C $out classes.dex
+& "$bt/zipalign.exe" -f 4 "$out/base.apk" "$out/aligned.apk"
+$key=Join-Path $env:USERPROFILE '.android/shike-dev.p12'
+if(!(Test-Path $key)){& "$Jdk/bin/keytool.exe" -genkeypair -keystore $key -storepass android -alias shike -keyalg RSA -validity 3650 -dname 'CN=SHIKE Local Debug'}
+& "$bt/apksigner.bat" sign --ks $key --ks-pass pass:android --out "$out/shike-debug.apk" "$out/aligned.apk"
