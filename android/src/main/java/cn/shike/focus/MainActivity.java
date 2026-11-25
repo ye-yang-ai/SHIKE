@@ -10,6 +10,7 @@ import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.util.*;
+import java.time.LocalDate;
 import java.text.SimpleDateFormat;
 
 public class MainActivity extends Activity {
@@ -22,6 +23,15 @@ public class MainActivity extends Activity {
     private int selected=1500;
     private boolean shortTest;
     private String recordId;
+    private String habitId;
+    private LocalDate renderedHabitDate;
+    private AlertDialog habitDialog;
+
+    private LocalDate habitDate() {
+        String override = getPackageName().endsWith(".acceptance")
+                ? getIntent().getStringExtra("habit_date") : null;
+        return override == null ? LocalDate.now() : LocalDate.parse(override);
+    }
     private final BroadcastReceiver recordUpdates = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             data = FocusAlarm.load(MainActivity.this);
@@ -30,7 +40,7 @@ public class MainActivity extends Activity {
     };
 
     private final Runnable tick=new Runnable(){
-        public void run(){ if(session()!=null && !session().optBoolean("paused") && remaining()==0){settleIfDue();render();} else if(clock!=null) clock.setText(format(remaining())); handler.postDelayed(this,200); }
+        public void run(){ if(session()!=null && !session().optBoolean("paused") && remaining()==0){settleIfDue();render();} else if(renderedHabitDate!=null && !renderedHabitDate.equals(habitDate()) && habitDialog==null) render(); else if(clock!=null) clock.setText(format(remaining())); handler.postDelayed(this,200); }
     };
     private void put(JSONObject object, String key, Object value) {
         FocusAlarm.put(object, key, value);
@@ -40,11 +50,11 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         shortTest=getIntent().getBooleanExtra("acceptance",false);
         data = FocusAlarm.load(this);
-        if(b!=null){tab=b.getString("tab","首页");selected=b.getInt("seconds",1500);recordId=b.getString("recordId");}
+        if(b!=null){tab=b.getString("tab","首页");selected=b.getInt("seconds",1500);recordId=b.getString("recordId");habitId=b.getString("habitId");}
         else openRecord(getIntent());
         getWindow().setStatusBarColor(0xff273459);render();
     }
-    protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("tab",tab);b.putInt("seconds",selected);b.putString("recordId",recordId);}
+    protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("tab",tab);b.putInt("seconds",selected);b.putString("recordId",recordId);b.putString("habitId",habitId);}
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -118,7 +128,7 @@ public class MainActivity extends Activity {
         TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(0xff1b2743);v.setPadding(0,dp(8),0,dp(8));body.addView(v);return v;
     }
     private void button(String name,Runnable action){
-        Button v=new Button(this);v.setText(name);v.setOnClickListener(w->action.run());body.addView(v);
+        Button v=new Button(this);v.setAllCaps(false);v.setText(name);v.setOnClickListener(w->action.run());body.addView(v);
     }
     private void summary(boolean details){
         JSONObject records=data.optJSONObject("records");long total=0;int count=0;
@@ -141,6 +151,122 @@ public class MainActivity extends Activity {
         button(s==null?"开始专注":s.optBoolean("paused")?"继续专注":"暂停",this::toggle);
         if(s!=null)button("提前结束",()->new AlertDialog.Builder(this).setMessage("保存已专注的时间并结束？").setNegativeButton("取消",null).setPositiveButton("结束",(dlg,i)->{if(!settleIfDue())interruptSession();render();}).show());
         summary(false);
+        habitsOverview(false);
+    }
+
+    private void openHabit(String id) {
+        tab = "打卡";
+        recordId = null;
+        habitId = id;
+        render();
+    }
+
+    private void habitsOverview(boolean full) {
+        Habits habits = new Habits(data);
+        LocalDate date = habitDate();
+        List<JSONObject> active = habits.list(false);
+        int done = 0;
+        for (JSONObject habit : active) {
+            if (habits.completed(habit, date)) done++;
+        }
+        label("今日已完成 " + done + "/" + active.size() + " 项", 20);
+        if (full) {
+            label("今日习惯", 18);
+            button("新建习惯", () -> editHabit(null, ""));
+        }
+        int visible = full ? active.size() : Math.min(3, active.size());
+        for (int i = 0; i < visible; i++) {
+            JSONObject habit = active.get(i);
+            habitCheckButton(habits, habit, date);
+            if (full) button(habit.optString("name") + " · 详情", () -> openHabit(habit.optString("id")));
+        }
+        if (!full) button("全部习惯", () -> openHabit(null));
+        if (full) {
+            List<JSONObject> archived = habits.list(true);
+            if (!archived.isEmpty()) label("已归档", 18);
+            for (JSONObject habit : archived) {
+                button(habit.optString("name") + " · 已归档", () -> openHabit(habit.optString("id")));
+            }
+        }
+    }
+
+    private void habitCheckButton(Habits habits, JSONObject habit, LocalDate date) {
+        String id = habit.optString("id");
+        boolean completed = habits.completed(habit, date);
+        button(habit.optString("name") + (completed ? " · 撤销打卡" : " · 打卡"), () -> {
+            data = FocusAlarm.load(this);
+            Habits current = new Habits(data);
+            current.toggle(current.get(id), habitDate());
+            save();
+            render();
+        });
+    }
+
+    private void editHabit(String id, String name) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("习惯名称");
+        input.setText(name);
+        input.setSelection(name.length());
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(id == null ? "新建习惯" : "重命名习惯")
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", null)
+                .create();
+        habitDialog = dialog;
+        dialog.setOnDismissListener(ignored -> habitDialog = null);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String updated = input.getText().toString().trim();
+            if (updated.isEmpty()) {
+                input.setError("请输入习惯名称");
+                return;
+            }
+            data = FocusAlarm.load(this);
+            Habits habits = new Habits(data);
+            if (id == null) habits.create(updated);
+            else put(habits.get(id), "name", updated);
+            save();
+            dialog.dismiss();
+            render();
+        });
+    }
+
+    private void habitDetails() {
+        Habits habits = new Habits(data);
+        JSONObject habit = habits.get(habitId);
+        if (habit == null) {
+            habitsOverview(true);
+            return;
+        }
+        String name = habit.optString("name");
+        LocalDate date = habitDate();
+        label(name, 23);
+        if (habit.optBoolean("archived")) {
+            label("已归档", 17);
+        } else {
+            label("连续 " + habits.streak(habit, date) + " 天", 19);
+            habitCheckButton(habits, habit, date);
+            button("重命名", () -> editHabit(habitId, name));
+            button("归档习惯", () -> {
+                String id = habitId;
+                new AlertDialog.Builder(this).setTitle("归档「" + name + "」？")
+                        .setMessage("归档后从今日目标移除，历史打卡仍可查看。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("归档", (dialog, which) -> {
+                            data = FocusAlarm.load(this);
+                            put(new Habits(data).get(id), "archived", true);
+                            save();
+                            openHabit(null);
+                        }).show();
+            });
+        }
+        label("打卡历史", 18);
+        List<String> history = habits.history(habit);
+        if (history.isEmpty()) label("暂无打卡记录", 16);
+        for (String day : history) label(day + " · 已打卡", 16);
+        button("返回习惯列表", () -> openHabit(null));
     }
     private void recordDetails() {
         JSONObject record = data.optJSONObject("records").optJSONObject(recordId);
@@ -155,23 +281,26 @@ public class MainActivity extends Activity {
         button("返回统计", () -> { recordId = null; render(); });
     }
     @Override public void onBackPressed() {
-        if (recordId != null) {
+        if ("打卡".equals(tab) && habitId != null) {
+            openHabit(null);
+        } else if (recordId != null) {
             recordId = null;
             render();
         } else super.onBackPressed();
     }
     private void render(){
+        renderedHabitDate = "首页".equals(tab) || "打卡".equals(tab) ? habitDate() : null;
         clock=null;LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(0xfff7f9fc);setContentView(root);
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(20),dp(20),dp(20),dp(20));scroll.addView(body);
         label("拾刻  SHIKE",14);label(tab,28).setTypeface(Typeface.DEFAULT_BOLD);
         switch(tab){
             case "首页":home();break;
-            case "打卡":String key="read:"+day(System.currentTimeMillis());label("今日习惯",18);button(data.optBoolean(key)?"阅读 · 已打卡":"阅读 · 打卡",()->{put(data,key,!data.optBoolean(key));save();render();});break;
+            case "打卡":if(habitId==null)habitsOverview(true);else habitDetails();break;
             case "统计":if(recordId!=null)recordDetails();else summary(true);break;
             case "成长":label("今天的投入",18);summary(false);break;
             default:label("本地专注档案",18);summary(true);
         }
         LinearLayout nav=new LinearLayout(this);root.addView(nav);
-        for(String name:tabs){Button v=new Button(this);v.setText(name);v.setPadding(0,0,0,0);v.setTextColor(name.equals(tab)?0xff405bd9:0xff525d70);nav.addView(v,new LinearLayout.LayoutParams(0,dp(56),1));v.setOnClickListener(w->{tab=name;recordId=null;settleIfDue();render();});}
+        for(String name:tabs){Button v=new Button(this);v.setText(name);v.setPadding(0,0,0,0);v.setTextColor(name.equals(tab)?0xff405bd9:0xff525d70);nav.addView(v,new LinearLayout.LayoutParams(0,dp(56),1));v.setOnClickListener(w->{tab=name;recordId=null;habitId=null;settleIfDue();render();});}
     }
 }
