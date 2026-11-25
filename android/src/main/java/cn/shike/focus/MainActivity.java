@@ -7,6 +7,11 @@ import android.content.*;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.*;
+import android.net.Uri;
+import android.provider.Settings;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
@@ -39,7 +44,10 @@ public class MainActivity extends Activity {
     private boolean historyOpen;
     private int historyLimit = 30;
     private LocalDate reportDay;
-    private int selected=1500;
+    private static final int EXPORT_BACKUP = 30;
+    private static final int IMPORT_BACKUP = 31;
+    private int selected = FocusBackup.DEFAULT_SECONDS;
+    private boolean backupBusy;
     private boolean shortTest;
     private String recordId;
     private String habitId;
@@ -47,7 +55,7 @@ public class MainActivity extends Activity {
     private AlertDialog habitDialog;
 
     private LocalDate localToday() {
-        String override = getPackageName().endsWith(".acceptance")
+        String override = getPackageName().contains(".acceptance")
                 ? getIntent().getStringExtra("habit_date") : null;
         return override == null ? LocalDate.now() : LocalDate.parse(override);
     }
@@ -78,13 +86,14 @@ public class MainActivity extends Activity {
     private void save() { FocusAlarm.save(this, data); }
     public void onCreate(Bundle b){
         super.onCreate(b);
-        shortTest=getIntent().getBooleanExtra("acceptance",false);
+        shortTest = getPackageName().contains(".acceptance") && getIntent().getBooleanExtra("acceptance", false);
         data = FocusAlarm.load(this);
+        selected = data.optInt("durationSeconds", FocusBackup.DEFAULT_SECONDS);
         if (b == null) {
             openRecord(getIntent());
         } else {
             tab = b.getString("tab", "首页");
-            selected = b.getInt("seconds", 1500);
+            selected = b.getInt("seconds", selected);
             recordId = b.getString("recordId");
             habitId = b.getString("habitId");
             monthly = b.getBoolean("monthly");
@@ -282,7 +291,7 @@ public class MainActivity extends Activity {
         JSONObject s=session();String task=data.optString("task","机器学习复习");
         if(s==null){
             button("当前任务 · "+task,()->new AlertDialog.Builder(this).setTitle("选择任务").setItems(new String[]{"机器学习复习","阅读","自由专注"},(dlg,i)->{put(data,"task",new String[]{"机器学习复习","阅读","自由专注"}[i]);save();render();}).show());
-            button("时长 · "+format(selected*1000L),()->new AlertDialog.Builder(this).setTitle("选择时长").setItems(shortTest?new String[]{"25 分钟","45 分钟","30 秒验收"}:new String[]{"25 分钟","45 分钟"},(dlg,i)->{selected=new int[]{1500,2700,30}[i];render();}).show());
+            button("时长 · " + format(selected * 1000L), this::chooseDuration);
         }else label(s.optString("task")+" · "+(s.optBoolean("paused")?"已暂停":"正在专注"),18);
         showDial();
         addButton(s==null?"开始专注":s.optBoolean("paused")?"继续专注":"暂停",this::toggle,true);
@@ -592,6 +601,13 @@ public class MainActivity extends Activity {
         label("本地专注档案", 20);
         showTotals(overview.all());
         addButton("专注历史", () -> { historyOpen = true; historyLimit = 30; render(); }, true);
+        label("设置", 20);
+        boolean notifications = getSystemService(NotificationManager.class).areNotificationsEnabled();
+        button("通知设置 · " + (notifications ? "已允许" : "未允许"), this::notificationSettings);
+        label("数据备份", 20);
+        label("备份可用于换机，包含专注、打卡和上次专注设置。", 14).setTextColor(MUTED);
+        button("导出备份", () -> pickBackup(true));
+        button("恢复备份", () -> pickBackup(false));
     }
 
     private String timestamp(JSONObject record) {
@@ -699,5 +715,169 @@ public class MainActivity extends Activity {
             view.setPadding(0, 0, 0, 0);
             nav.addView(view, new LinearLayout.LayoutParams(0, dp(50), 1));
         }
+    }
+    private void chooseDuration() {
+        ArrayList<String> names = new ArrayList<>(Arrays.asList("15 分钟", "25 分钟", "45 分钟", "60 分钟", "自定义时长"));
+        if (shortTest) names.add("30 秒验收");
+        int[] presets = {15, 25, 45, 60};
+        new AlertDialog.Builder(this).setTitle("选择时长").setItems(names.toArray(new String[0]), (dialog, index) -> {
+            if (index < presets.length) {
+                saveDuration(presets[index]);
+            } else if (index == presets.length) {
+                customDuration();
+            } else {
+                selected = 30;
+                render();
+            }
+        }).show();
+    }
+
+    private void customDuration() {
+        EditText input = new EditText(this);
+        input.setSingleLine();
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("分钟");
+        input.setText(String.valueOf(data.optInt("durationSeconds", FocusBackup.DEFAULT_SECONDS) / 60));
+        input.selectAll();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("自定义时长")
+                .setMessage("输入 1 到 " + FocusBackup.MAX_MINUTES + " 分钟")
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存时长", null)
+                .create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            int minutes;
+            try {
+                minutes = Integer.parseInt(input.getText().toString().trim());
+            } catch (NumberFormatException error) {
+                minutes = 0;
+            }
+            if (minutes < 1 || minutes > FocusBackup.MAX_MINUTES) {
+                input.setError("请输入 1 到 " + FocusBackup.MAX_MINUTES + " 的整数");
+                return;
+            }
+            dialog.dismiss();
+            saveDuration(minutes);
+        });
+    }
+
+    private void saveDuration(int minutes) {
+        data = FocusAlarm.load(this);
+        if (data.optJSONObject("session") != null) return;
+        selected = minutes * 60;
+        put(data, "durationSeconds", selected);
+        save();
+        render();
+    }
+
+    private void notificationSettings() {
+        Intent settings = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+        try {
+            startActivity(settings);
+        } catch (ActivityNotFoundException error) {
+            backupMessage("通知设置", "请从系统设置的应用详情打开拾刻的通知设置。");
+        }
+    }
+
+    private void backupMessage(String title, String message) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(message)
+                .setPositiveButton("知道了", null).show();
+    }
+
+    private boolean canRestore() {
+        if (settleIfDue()) render();
+        if (session() == null) return true;
+        backupMessage("专注会话尚未结束", "请结束当前专注，再恢复备份。");
+        return false;
+    }
+
+    private void pickBackup(boolean export) {
+        if (backupBusy || (!export && !canRestore())) return;
+        Intent intent = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(export ? "application/json" : "*/*");
+        if (export) intent.putExtra(Intent.EXTRA_TITLE, "shike-backup-" + LocalDate.now() + ".json");
+        try {
+            startActivityForResult(intent, export ? EXPORT_BACKUP : IMPORT_BACKUP);
+        } catch (ActivityNotFoundException error) {
+            backupMessage("无法打开文件选择器", "当前设备没有可用的文件管理器。");
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent result) {
+        super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode != EXPORT_BACKUP && requestCode != IMPORT_BACKUP) return;
+        if (resultCode != RESULT_OK || result == null || result.getData() == null) return;
+        Uri uri = result.getData();
+        boolean export = requestCode == EXPORT_BACKUP;
+        if (export) settleIfDue();
+        JSONObject snapshot = export ? FocusAlarm.load(this) : null;
+        backupBusy = true;
+        new Thread(() -> {
+            FocusBackup.Snapshot imported = null;
+            String problem = null;
+            try {
+                if (export) {
+                    byte[] document = FocusBackup.encode(snapshot);
+                    try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (output == null) throw new IOException("无法打开目标文件");
+                        output.write(document);
+                    }
+                } else {
+                    try (InputStream input = getContentResolver().openInputStream(uri)) {
+                        if (input == null) throw new IOException("无法读取备份文件");
+                        imported = FocusBackup.decode(input);
+                    }
+                }
+            } catch (JSONException error) {
+                problem = "文件内容无效，请选择拾刻导出的备份。";
+            } catch (IOException | SecurityException error) {
+                problem = "无法读取或写入该文件，请检查文件权限、格式与大小后重试。";
+            }
+            FocusBackup.Snapshot ready = imported;
+            String failure = problem;
+            runOnUiThread(() -> {
+                backupBusy = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (failure != null) backupMessage(export ? "导出失败" : "恢复失败", failure);
+                else if (export) backupMessage("导出成功", "备份文件已保存到所选位置。");
+                else previewRestore(ready);
+            });
+        }, "shike-backup").start();
+    }
+
+    private void previewRestore(FocusBackup.Snapshot snapshot) {
+        if (!canRestore()) return;
+        new Habits(data);
+        int records = data.optJSONObject("records").length();
+        int habits = data.optJSONObject("habits").length();
+        new AlertDialog.Builder(this).setTitle("恢复预览")
+                .setMessage("备份含 " + snapshot.counts() + "。\n\n"
+                        + "恢复会替换本机的 " + records + " 条专注记录、" + habits
+                        + " 个习惯及其打卡历史，同时恢复上次任务与时长。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认恢复", (dialog, which) -> restoreBackup(snapshot))
+                .show();
+    }
+
+    private void restoreBackup(FocusBackup.Snapshot snapshot) {
+        if (!canRestore()) return;
+        JSONObject previous = data;
+        try {
+            FocusAlarm.save(this, snapshot.data);
+        } catch (IllegalStateException error) {
+            getSharedPreferences("focus", 0).edit().putString("state", previous.toString()).apply();
+            backupMessage("恢复失败", "设备未能保存备份数据，请检查存储空间后重试。");
+            return;
+        }
+        FocusAlarm.update(this, null);
+        data = snapshot.data;
+        selected = data.optInt("durationSeconds", FocusBackup.DEFAULT_SECONDS);
+        periodOffset = 0;
+        calendarOffset = 0;
+        selectTab("首页");
+        backupMessage("恢复成功", "已恢复 " + snapshot.counts() + "。");
     }
 }
