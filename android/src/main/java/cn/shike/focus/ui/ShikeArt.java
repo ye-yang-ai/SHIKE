@@ -11,7 +11,8 @@ import android.view.View;
 public final class ShikeArt extends View {
     public enum Icon {
         BRAND, HOME, CHECK, CHART, GROWTH, PERSON, CALENDAR, BELL,
-        PLUS, CLOCK, FLAME, BOOK, TARGET, BACKUP, INFO, CHEVRON, BACK, PLAY, PAUSE, AWARD, LANDSCAPE
+        PLUS, CLOCK, FLAME, BOOK, VOCABULARY, STRETCH, WATER, MOON, TARGET, BACKUP,
+        INFO, CHEVRON, BACK, PLAY, PAUSE, RISING_BARS
     }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -27,10 +28,6 @@ public final class ShikeArt extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (icon == Icon.LANDSCAPE) {
-            drawLandscape(canvas);
-            return;
-        }
         float side = Math.min(getWidth(), getHeight());
         canvas.save();
         canvas.translate((getWidth() - side) / 2, (getHeight() - side) / 2);
@@ -53,13 +50,18 @@ public final class ShikeArt extends View {
                 canvas.drawLine(12, 16, 17, 8, paint);
                 break;
             case HOME:
+                if (isSelected()) paint.setStyle(Paint.Style.FILL);
                 line(canvas, 3, 10, 12, 3, 21, 10, 21, 21, 14.5f, 21, 14.5f, 14, 9.5f, 14, 9.5f, 21, 3, 21, 3, 10);
                 break;
             case CHECK:
+                if (isSelected()) paint.setStyle(Paint.Style.FILL);
                 canvas.drawRoundRect(4, 4, 20, 20, 3, 3, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                if (isSelected()) paint.setColor(0xffffffff);
                 line(canvas, 8, 12, 11, 15, 16, 9);
                 break;
             case CHART:
+                if (isSelected()) paint.setStrokeWidth(3);
                 line(canvas, 4, 20, 20, 20);
                 canvas.drawLine(6, 16, 6, 11, paint);
                 canvas.drawLine(12, 16, 12, 7, paint);
@@ -67,12 +69,19 @@ public final class ShikeArt extends View {
                 break;
             case GROWTH:
                 canvas.drawLine(12, 21, 12, 12, paint);
-                canvas.drawOval(2, 5, 12, 13, paint);
-                canvas.drawOval(12, 4, 22, 12, paint);
+                if (isSelected()) paint.setStyle(Paint.Style.FILL);
+                path.reset();
+                path.moveTo(12, 14);
+                path.quadTo(3, 15, 2, 5);
+                path.quadTo(12, 4, 12, 14);
+                path.quadTo(12, 4, 22, 4);
+                path.quadTo(22, 14, 12, 14);
+                canvas.drawPath(path, paint);
                 break;
             case PERSON:
+                if (isSelected()) paint.setStyle(Paint.Style.FILL);
                 canvas.drawCircle(12, 8, 3.7f, paint);
-                canvas.drawArc(4, 13, 20, 27, 190, 160, false, paint);
+                canvas.drawRoundRect(4, 14, 20, 21, 4, 4, paint);
                 break;
             case CALENDAR:
                 canvas.drawRoundRect(3.5f, 5, 20.5f, 21, 3, 3, paint);
@@ -122,6 +131,50 @@ public final class ShikeArt extends View {
                 canvas.drawCircle(12, 12, 5, paint);
                 canvas.drawCircle(12, 12, 1.6f, paint);
                 break;
+            case VOCABULARY:
+                canvas.drawRoundRect(4, 3, 20, 21, 2, 2, paint);
+                line(canvas, 8, 16, 12, 7, 16, 16);
+                line(canvas, 10, 13, 14, 13);
+                break;
+            case STRETCH:
+                canvas.drawCircle(14, 4, 1.8f, paint);
+                line(canvas, 6, 11, 10, 7, 14, 8, 17, 12, 21, 12);
+                line(canvas, 13, 8, 10, 14, 15, 16, 16, 21);
+                line(canvas, 10, 14, 7, 20, 3, 21);
+                break;
+            case WATER:
+                path.reset();
+                path.moveTo(12, 2);
+                path.cubicTo(10, 7, 5, 11, 5, 15);
+                path.cubicTo(5, 24, 19, 24, 19, 15);
+                path.cubicTo(19, 11, 14, 5, 12, 2);
+                canvas.drawPath(path, paint);
+                break;
+            case MOON:
+                path.reset();
+                path.moveTo(10, 3);
+                path.cubicTo(-2, 7, 4, 26, 17, 20);
+                path.quadTo(20, 19, 21, 16);
+                path.cubicTo(12, 19, 6, 11, 10, 3);
+                canvas.drawPath(path, paint);
+                break;
+            case RISING_BARS:
+                paint.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 4; i++) {
+                    float x = 1 + i * 6;
+                    float y = 17 - i * 2.4f;
+                    paint.setShader(new LinearGradient(0, y, 0, 23, color, color & 0x00ffffff, Shader.TileMode.CLAMP));
+                    canvas.drawRoundRect(x, y, x + 4, 23, 1, 1, paint);
+                }
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(.8f);
+                path.reset();
+                path.moveTo(1, 14);
+                path.quadTo(14, 12, 21, 2);
+                canvas.drawPath(path, paint);
+                line(canvas, 18, 2, 21, 2, 21, 5);
+                break;
             case BACKUP:
                 canvas.drawRoundRect(4, 4, 20, 20, 3, 3, paint);
                 line(canvas, 12, 7, 12, 15);
@@ -147,10 +200,6 @@ public final class ShikeArt extends View {
                 canvas.drawLine(9, 6, 9, 18, paint);
                 canvas.drawLine(15, 6, 15, 18, paint);
                 break;
-            case AWARD:
-                line(canvas, 12, 2, 21, 7, 21, 17, 12, 22, 3, 17, 3, 7, 12, 2);
-                canvas.drawCircle(12, 12, 3.5f, paint);
-                break;
             default:
                 break;
         }
@@ -162,30 +211,5 @@ public final class ShikeArt extends View {
         path.moveTo(points[0], points[1]);
         for (int i = 2; i < points.length; i += 2) path.lineTo(points[i], points[i + 1]);
         canvas.drawPath(path, paint);
-    }
-
-    private void drawLandscape(Canvas canvas) {
-        float width = getWidth(), height = getHeight();
-        if (height <= 0) return;
-        paint.setStyle(Paint.Style.FILL);
-        paint.setShader(new LinearGradient(0, 0, 0, height, 0xffeef3ff, 0xfff7f9fc, Shader.TileMode.CLAMP));
-        canvas.drawRect(0, 0, width, height, paint);
-        paint.setShader(new LinearGradient(0, height * .35f, 0, height, 0xffe3edff, 0xfff7f9fc, Shader.TileMode.CLAMP));
-        path.reset();
-        path.moveTo(width * .36f, height * .75f);
-        path.cubicTo(width * .51f, height * .8f, width * .64f, height * .4f, width * .75f, height * .48f);
-        path.cubicTo(width * .85f, height * .56f, width * .88f, height * .72f, width, height * .53f);
-        path.lineTo(width, height);
-        path.lineTo(width * .36f, height);
-        path.close();
-        canvas.drawPath(path, paint);
-        paint.setShader(new LinearGradient(0, height * .5f, 0, height, 0xffdbe8fc, 0xfff7f9fc, Shader.TileMode.CLAMP));
-        path.reset();
-        path.moveTo(width * .65f, height);
-        path.cubicTo(width * .78f, height, width * .86f, height * .58f, width, height * .67f);
-        path.lineTo(width, height);
-        path.close();
-        canvas.drawPath(path, paint);
-        paint.setShader(null);
     }
 }

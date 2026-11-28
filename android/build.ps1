@@ -9,8 +9,9 @@ $out=Join-Path $PSScriptRoot 'build'
 $classes=Join-Path $out 'classes'
 if($RestoreTarget){$packageArgs=@("--rename-manifest-package","cn.shike.focus.acceptance.restore")} elseif($Acceptance){$packageArgs=@("--rename-manifest-package","cn.shike.focus.acceptance")}else{$packageArgs=@()}
 New-Item -Force -ItemType Directory $classes | Out-Null
-& "$bt/aapt2.exe" link --debug-mode @packageArgs -I $platform --manifest "$PSScriptRoot/src/main/AndroidManifest.xml" -o "$out/base.apk"
-& "$Jdk/bin/javac.exe" -encoding UTF-8 --release 8 -classpath $platform -d $classes @(Get-ChildItem "$PSScriptRoot/src/main/java" -Recurse -Filter *.java | ForEach-Object FullName)
+& "$bt/aapt2.exe" compile --dir "$PSScriptRoot/src/main/res" -o "$out/resources.zip"
+& "$bt/aapt2.exe" link --debug-mode @packageArgs --custom-package cn.shike.focus --java "$out/generated" -I $platform --manifest "$PSScriptRoot/src/main/AndroidManifest.xml" -o "$out/base.apk" "$out/resources.zip"
+& "$Jdk/bin/javac.exe" -encoding UTF-8 --release 8 -classpath $platform -d $classes "$out/generated/cn/shike/focus/R.java" @(Get-ChildItem "$PSScriptRoot/src/main/java" -Recurse -Filter *.java | ForEach-Object FullName)
 & "$Jdk/bin/jar.exe" cf "$out/classes.jar" -C $classes .
 & "$bt/d8.bat" --lib $platform --min-api 26 --output $out "$out/classes.jar"
 & "$Jdk/bin/jar.exe" uf "$out/base.apk" -C $out classes.dex

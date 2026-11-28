@@ -294,10 +294,13 @@ public class MainActivity extends Activity {
 
     private LinearLayout card(LinearLayout parent, int color, int inset) {
         LinearLayout box = stack();
-        box.setBackground(surface(color, 16));
+        GradientDrawable panel = surface(color, 12);
+        panel.setStroke(dp(1), 0xffe5ebf6);
+        box.setBackground(panel);
+        box.setElevation(dp(1));
         box.setPadding(dp(inset), dp(inset), dp(inset), dp(inset));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.bottomMargin = dp(11);
+        params.bottomMargin = dp(9);
         parent.addView(box, params);
         return box;
     }
@@ -379,6 +382,16 @@ public class MainActivity extends Activity {
         return longest;
     }
 
+    private void streakTitle(LinearLayout parent, String label, int days, int color) {
+        String prefix = label + " ";
+        String count = Integer.toString(days);
+        android.text.SpannableString title = new android.text.SpannableString(prefix + count + " 天");
+        int end = prefix.length() + count.length();
+        title.setSpan(new android.text.style.ForegroundColorSpan(color), prefix.length(), end, 0);
+        title.setSpan(new android.text.style.RelativeSizeSpan(1.35f), prefix.length(), end, 0);
+        text(parent, "", 19, INK, true).setText(title);
+    }
+
     private void updateDial() {
         long left = remaining();
         JSONObject active = session();
@@ -390,14 +403,16 @@ public class MainActivity extends Activity {
 
     private void showDial(JSONObject active) {
         FrameLayout frame = new FrameLayout(this);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(234), dp(234));
+        int diameter = Math.min(dp(248), Math.round(getResources().getDisplayMetrics().widthPixels * .56f));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(diameter, diameter);
         params.gravity = Gravity.CENTER_HORIZONTAL;
-        params.setMargins(0, 0, 0, dp(8));
+        params.setMargins(0, 0, 0, dp(10));
         body.addView(frame, params);
         dial = new FocusDial(this);
         frame.addView(dial, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout center = stack();
         center.setGravity(Gravity.CENTER);
+        center.setPadding(0, dp(16), 0, 0);
         frame.addView(center, new FrameLayout.LayoutParams(-1, -1));
         clock = text(center, "", 44, INK, true);
         clock.setFontFeatureSettings("tnum");
@@ -416,8 +431,11 @@ public class MainActivity extends Activity {
         glyph(start, "暂停".equals(action) ? Icon.PAUSE : Icon.PLAY, 0xffffffff, 13);
         TextView caption = text(start, action, 14, 0xffffffff, true);
         caption.setPadding(dp(5), 0, 0, 0);
-        center.addView(start, new LinearLayout.LayoutParams(dp(122), dp(48)));
-        clickable(start, this::toggle);
+        FrameLayout touch = new FrameLayout(this);
+        touch.addView(start, new FrameLayout.LayoutParams(-1, dp(34), Gravity.CENTER));
+        center.addView(touch, new LinearLayout.LayoutParams(dp(120), dp(48)));
+        touch.setContentDescription(action);
+        clickable(touch, this::toggle);
         updateDial();
     }
 
@@ -427,6 +445,7 @@ public class MainActivity extends Activity {
         JSONObject active = session();
         String task = active == null ? data.optString("task", "机器学习复习") : active.optString("task");
         LinearLayout taskCard = card(body, 0xffffffff, 9);
+        taskCard.setPadding(dp(9), dp(2), dp(9), dp(2));
         LinearLayout taskRow = horizontal(taskCard);
         LinearLayout taskControl = new LinearLayout(this);
         taskControl.setGravity(Gravity.CENTER_VERTICAL);
@@ -436,23 +455,29 @@ public class MainActivity extends Activity {
         TextView taskName = text(taskControl, task, 15, INK, true);
         taskName.setMaxLines(1);
         taskName.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        taskControl.setMinimumHeight(dp(42));
+        taskControl.setMinimumHeight(dp(48));
         if (active == null) clickable(taskControl, this::chooseTask);
         String duration = active == null ? (selected == 30 ? "30 秒" : selected / 60 + " 分钟")
                 : shortDuration(active.optLong("target"));
         TextView timeChip = text(taskRow, duration + (active == null ? "  ›" : ""), 12, GREEN, true);
         timeChip.setGravity(Gravity.CENTER);
-        timeChip.setMinHeight(dp(42));
+        timeChip.setMinHeight(dp(48));
         timeChip.setPadding(dp(10), 0, dp(10), 0);
         timeChip.setBackground(surface(0xffe9f8f1, 18));
         if (active == null) {
             timeChip.setContentDescription("选择时长，当前 " + duration);
             clickable(timeChip, this::chooseDuration);
         }
-        showDial(active);
-        if (active != null) button("提前结束", () -> new AlertDialog.Builder(this)
+        if (active != null) {
+            TextView end = text(taskRow, "提前结束", 12, BLUE, false);
+            end.setPadding(dp(8), 0, dp(4), 0);
+            end.setMinHeight(dp(48));
+            end.setGravity(Gravity.CENTER);
+            clickable(end, () -> new AlertDialog.Builder(this)
                 .setMessage("保存已专注的时间并结束？").setNegativeButton("取消", null)
                 .setPositiveButton("结束", (dialog, which) -> { if (!settleIfDue()) interruptSession(); render(); }).show());
+        }
+        showDial(active);
 
         Habits habits = new Habits(data);
         List<JSONObject> current = habits.list(false);
@@ -492,16 +517,27 @@ public class MainActivity extends Activity {
         render();
     }
 
+    private Icon habitIcon(String name) {
+        switch (name.trim()) {
+            case "阅读": return Icon.BOOK;
+            case "背单词": return Icon.VOCABULARY;
+            case "晚间拉伸": return Icon.STRETCH;
+            case "喝水": return Icon.WATER;
+            case "早睡打卡": return Icon.MOON;
+            default: return Icon.CHECK;
+        }
+    }
+
     private void habitRow(LinearLayout card, Habits habits, JSONObject habit, LocalDate date) {
         String id = habit.optString("id");
         String name = habit.optString("name");
         boolean done = habits.completed(habit, date);
         LinearLayout row = horizontal(card);
-        row.setMinimumHeight(dp(57));
+        row.setMinimumHeight(dp(50));
         row.setPadding(dp(5), dp(3), dp(5), dp(3));
         if (done) row.setBackground(surface(0xffeffaf5, 9));
-        mark(row, "阅读".equals(name) ? Icon.BOOK : Icon.CHECK, done ? GREEN : BLUE,
-                done ? MINT : TINT, 32);
+        Icon symbol = habitIcon(name);
+        mark(row, symbol, symbol == Icon.STRETCH ? GREEN : BLUE, symbol == Icon.STRETCH ? MINT : TINT, 32);
         LinearLayout nameBox = stack();
         nameBox.setGravity(Gravity.CENTER_VERTICAL);
         nameBox.setMinimumHeight(dp(48));
@@ -513,12 +549,17 @@ public class MainActivity extends Activity {
         nameBox.setContentDescription(name + " · 详情");
         clickable(nameBox, () -> openHabit(id));
 
-        TextView state = text(row, done ? "✓ 已完成" : "未开始", 12, done ? GREEN : MUTED, false);
-        state.setMinHeight(dp(48));
+        LinearLayout status = new LinearLayout(this);
+        status.setMinimumHeight(dp(48));
+        status.setGravity(Gravity.CENTER);
+        row.addView(status);
+        TextView state = text(status, done ? "✓ 已完成" : "○ 未开始", 12, done ? GREEN : MUTED, false);
+        if (done) state.setBackground(surface(MINT, 14));
         state.setGravity(Gravity.CENTER);
-        state.setPadding(dp(11), 0, dp(9), 0);
-        state.setContentDescription(name + (done ? " · 撤销打卡" : " · 打卡"));
-        clickable(state, () -> toggleHabit(id));
+        state.setPadding(dp(8), dp(3), dp(8), dp(3));
+        status.setContentDescription(name + (done ? " · 撤销打卡" : " · 打卡"));
+        clickable(status, () -> toggleHabit(id));
+        line(card);
     }
 
     private void habitsOverview() {
@@ -532,7 +573,7 @@ public class MainActivity extends Activity {
         mark(heroRow, Icon.FLAME, GREEN, MINT, 49);
         LinearLayout heroText = stack();
         weight(heroRow, heroText);
-        text(heroText, "连续打卡 " + longestActiveStreak(habits, active, date) + " 天", 22, INK, true);
+        streakTitle(heroText, "连续打卡", longestActiveStreak(habits, active, date), GREEN);
         text(heroText, "今日已完成 " + done + " / " + active.size() + " 项", 12, MUTED, false);
 
         LinearLayout week = card(body, 0xffffffff, 10);
@@ -561,7 +602,7 @@ public class MainActivity extends Activity {
         LinearLayout allHabits = card(body, 0xffffffff, 10);
         heading(allHabits, "全部习惯", "共 " + active.size() + " 个", null);
         for (JSONObject habit : active) {
-            menuRow(allHabits, Icon.BOOK, habit.optString("name"), "查看历史或管理习惯", BLUE,
+            menuRow(allHabits, habitIcon(habit.optString("name")), habit.optString("name"), "查看历史或管理习惯", BLUE,
                     () -> openHabit(habit.optString("id")));
         }
         for (JSONObject habit : habits.list(true)) {
@@ -865,7 +906,8 @@ public class MainActivity extends Activity {
     }
 
     private void growth() {
-        pageTitle("成长", "把专注积累成看得见的进步");
+        text(body, "把专注积累成看得见的进步", 13, MUTED, false);
+        gap(body, 16);
         LocalDate today = localToday();
         LocalDate date = overview.day(today).totals.completed > 0 ? today : today.minusDays(1);
         int consecutive = 0;
@@ -875,20 +917,21 @@ public class MainActivity extends Activity {
         }
         LinearLayout hero = card(body, 0xffe8f7fa, 14);
         LinearLayout inside = horizontal(hero);
-        mark(inside, Icon.CHART, BLUE, 0xffdceaff, 56);
+        glyph(inside, Icon.RISING_BARS, 0xff588eff, 59);
+        inside.addView(new View(this), new LinearLayout.LayoutParams(dp(16), 1));
         LinearLayout caption = stack();
         weight(inside, caption);
-        text(caption, "连续专注 " + consecutive + " 天", 23, INK, true);
+        streakTitle(caption, "连续专注", consecutive, BLUE);
         text(caption, "按完成专注的日期累计", 12, MUTED, false);
 
         FocusOverview.Totals total = overview.all();
         LinearLayout awards = card(body, 0xffffffff, 11);
         heading(awards, "我的成就", null, null);
         LinearLayout awardRow = horizontal(awards);
-        achievement(awardRow, Icon.TARGET, "初次专注", total.completed >= 1, false);
-        achievement(awardRow, Icon.AWARD, "专注十次", total.completed >= 10, true);
-        achievement(awardRow, Icon.CLOCK, "专注一小时", total.duration >= 3600000, false);
-        achievement(awardRow, Icon.GROWTH, "打卡十次", total.checkIns >= 10, true);
+        achievement(awardRow, R.drawable.badge_first_focus, "初次专注", total.completed >= 1);
+        achievement(awardRow, R.drawable.badge_ten_sessions, "专注十次", total.completed >= 10);
+        achievement(awardRow, R.drawable.badge_focus_hour, "专注一小时", total.duration >= 3600000);
+        achievement(awardRow, R.drawable.badge_ten_checkins, "打卡十次", total.checkIns >= 10);
 
         LinearLayout goals = card(body, 0xffffffff, 11);
         heading(goals, "成长记录", null, null);
@@ -976,18 +1019,29 @@ public class MainActivity extends Activity {
         return view;
     }
 
-    private void achievement(LinearLayout row, Icon badge, String name, boolean reached, boolean mint) {
+    private ImageView illustration(int drawable) {
+        ImageView image = new ImageView(this);
+        image.setImageResource(drawable);
+        image.setAdjustViewBounds(true);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return image;
+    }
+
+    private void achievement(LinearLayout row, int drawable, String name, boolean reached) {
         LinearLayout cell = stack();
         cell.setGravity(Gravity.CENTER);
         weight(row, cell);
-        int color = reached ? mint ? GREEN : BLUE : MUTED;
-        FrameLayout gem = new FrameLayout(this);
-        gem.setBackground(surface(reached ? mint ? MINT : TINT : 0xfff0f2f7, 14));
-        gem.addView(icon(badge, color), new FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER));
-        cell.addView(gem, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        ImageView gem = illustration(drawable);
+        if (!reached) gem.setImageAlpha(145);
+        cell.addView(gem, new LinearLayout.LayoutParams(dp(56), dp(56)));
         gap(cell, 5);
         text(cell, name, 11, INK, true).setGravity(Gravity.CENTER);
-        text(cell, reached ? "已达成" : "待达成", 10, color, false).setGravity(Gravity.CENTER);
+        gap(cell, 3);
+        TextView status = text(cell, reached ? "已达成 ✓" : "待达成", 10, reached ? GREEN : MUTED, false);
+        status.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        status.setPadding(dp(8), dp(2), dp(8), dp(2));
+        status.setBackground(surface(reached ? MINT : TINT, 10));
     }
 
     private void milestone(LinearLayout parent, String title, long progress, int goal, String unit) {
@@ -1029,10 +1083,18 @@ public class MainActivity extends Activity {
             button("返回我的", () -> { historyOpen = false; render(); });
             return;
         }
-        pageTitle("我的", "管理本地记录与个人偏好");
+        text(body, "管理本地记录与个人偏好", 13, MUTED, false);
+        gap(body, 16);
         LinearLayout profile = card(body, 0xffffffff, 12);
         LinearLayout user = horizontal(profile);
-        mark(user, Icon.PERSON, BLUE, 0xffe9effe, 48);
+        FrameLayout avatar = new FrameLayout(this);
+        avatar.setBackground(surface(0xffafcaff, 32));
+        ShikeArt portrait = icon(Icon.PERSON, 0xffffffff);
+        portrait.setSelected(true);
+        avatar.addView(portrait, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER));
+        LinearLayout.LayoutParams avatarSize = new LinearLayout.LayoutParams(dp(56), dp(56));
+        avatarSize.rightMargin = dp(12);
+        user.addView(avatar, avatarSize);
         LinearLayout identity = stack();
         weight(user, identity);
         text(identity, "拾刻用户", 19, INK, true);
@@ -1050,7 +1112,7 @@ public class MainActivity extends Activity {
         text(stats, "累计专注时长", 13, 0xffe4edff, false);
         text(stats, shortDuration(totals.duration), 27, 0xffffffff, true);
         text(stats, "完成 " + totals.completed + " 次 · 打卡 " + totals.checkIns + " 次", 12, 0xffedf2ff, false);
-        banner.addView(icon(Icon.CHART, 0xffc2d9ff), new LinearLayout.LayoutParams(dp(65), dp(57)));
+        banner.addView(icon(Icon.RISING_BARS, 0xffd1e4ff), new LinearLayout.LayoutParams(dp(91), dp(64)));
 
         LinearLayout records = card(body, 0xffffffff, 10);
         menuRow(records, Icon.CALENDAR, "打卡日历", "查看每日专注与打卡记录", BLUE, () -> selectTab("成长"));
@@ -1155,9 +1217,9 @@ public class MainActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         FrameLayout canvas = new FrameLayout(this);
         scroll.addView(canvas);
-        canvas.addView(icon(Icon.LANDSCAPE, 0), new FrameLayout.LayoutParams(-1, dp(176)));
+        canvas.addView(illustration(R.drawable.header_hills), new FrameLayout.LayoutParams(-1, -2));
         body = stack();
-        body.setPadding(dp(17), dp(3), dp(17), dp(12));
+        body.setPadding(dp(13), dp(3), dp(13), dp(12));
         canvas.addView(body, new FrameLayout.LayoutParams(-1, -2));
 
         boolean nested = recordId != null || reportDay != null || habitId != null || historyOpen;
@@ -1184,7 +1246,9 @@ public class MainActivity extends Activity {
         markBrand(bar);
         LinearLayout title = stack();
         weight(bar, title);
-        text(title, "拾刻", 19, INK, true);
+        String brand = !nested && ("成长".equals(tab) || "我的".equals(tab)) ? tab
+                : !nested && "打卡".equals(tab) ? "拾刻 SHIKE" : "拾刻";
+        text(title, brand, 19, INK, true);
         if (!nested && "打卡".equals(tab)) {
             iconAction(bar, Icon.PLUS, "新建习惯", () -> editHabit(null, ""));
         } else if (!nested) {

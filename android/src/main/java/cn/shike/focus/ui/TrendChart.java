@@ -15,6 +15,8 @@ public final class TrendChart extends View {
     private final long[] values;
     private final String[] labels;
     private final long maximum;
+    private final long unit;
+    private final String unitName;
 
     public TrendChart(Context context, long[] values, String[] labels, String description) {
         super(context);
@@ -22,21 +24,31 @@ public final class TrendChart extends View {
         this.labels = labels;
         long max = 1;
         for (long value : values) max = Math.max(max, value);
-        maximum = max;
+        unit = max >= 3600000 ? 3600000 : max >= 60000 ? 60000 : 1000;
+        unitName = unit == 3600000 ? "小时" : unit == 60000 ? "分" : "秒";
+        long step = Math.max(1, (long) Math.ceil(max / (4d * unit)));
+        maximum = step * 4 * unit;
         setContentDescription(description);
         setFocusable(true);
     }
 
     @Override protected void onDraw(Canvas canvas) {
         float density = getResources().getDisplayMetrics().density;
-        float left = density * 5, right = getWidth() - left;
-        float top = density * 9, bottom = getHeight() - density * 21;
+        paint.setTextSize(9 * density);
+        float left = Math.max(paint.measureText(String.valueOf(maximum / unit)), paint.measureText(unitName)) + density * 8;
+        float right = getWidth() - density * 8;
+        float top = density * 18, bottom = getHeight() - density * 21;
         if (right <= left || bottom <= top || values.length < 2) return;
-        paint.setColor(0xffe9eef7);
         paint.setStrokeWidth(density);
-        paint.setStyle(Paint.Style.STROKE);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTextAlign(Paint.Align.RIGHT);
+        paint.setColor(0xff526078);
+        canvas.drawText(unitName, left - density * 6, density * 9, paint);
         for (int i = 0; i <= 4; i++) {
             float y = top + (bottom - top) * i / 4;
+            paint.setColor(0xff526078);
+            canvas.drawText(String.valueOf(maximum / unit / 4 * (4 - i)), left - density * 6, y + density * 3, paint);
+            paint.setColor(0xffe9eef7);
             canvas.drawLine(left, y, right, y, paint);
         }
         line.reset();
