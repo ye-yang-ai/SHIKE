@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
     private String recordId;
     private String habitId;
     private LocalDate renderedDate;
-    private AlertDialog habitDialog;
+    private Dialog habitDialog;
 
     private LocalDate localToday() {
         String override = getPackageName().contains(".acceptance")
@@ -473,9 +473,7 @@ public class MainActivity extends Activity {
             end.setPadding(dp(8), 0, dp(4), 0);
             end.setMinHeight(dp(48));
             end.setGravity(Gravity.CENTER);
-            clickable(end, () -> new AlertDialog.Builder(this)
-                .setMessage("保存已专注的时间并结束？").setNegativeButton("取消", null)
-                .setPositiveButton("结束", (dialog, which) -> { if (!settleIfDue()) interruptSession(); render(); }).show());
+            clickable(end, () -> confirmEnd(active));
         }
         showDial(active);
 
@@ -628,22 +626,93 @@ public class MainActivity extends Activity {
         render();
     }
 
+    private final class Modal {
+        final Dialog dialog = new Dialog(MainActivity.this);
+        final LinearLayout content = stack();
+
+        Modal(String title, Icon symbol, int accent, int tint) {
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setTitle(title);
+            LinearLayout panel = stack();
+            panel.setBackground(surface(0xffffffff, 24));
+            panel.setClipToOutline(true);
+            ScrollView scroll = new ScrollView(MainActivity.this);
+            scroll.setVerticalScrollBarEnabled(false);
+            scroll.addView(panel);
+            dialog.setContentView(scroll);
+
+            FrameLayout header = new FrameLayout(MainActivity.this);
+            panel.addView(header, new LinearLayout.LayoutParams(-1, -2));
+            ImageView hills = illustration(R.drawable.header_hills);
+            hills.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            header.addView(hills, new FrameLayout.LayoutParams(-1, -1));
+            LinearLayout heading = stack();
+            heading.setPadding(dp(22), dp(20), dp(22), dp(16));
+            header.addView(heading, new FrameLayout.LayoutParams(-1, -2));
+            if (symbol == Icon.BRAND) glyph(heading, symbol, BLUE, 38);
+            else mark(heading, symbol, accent, tint, 38);
+            gap(heading, 8);
+            text(heading, title, 23, INK, true);
+            content.setPadding(dp(22), dp(18), dp(22), dp(20));
+            panel.addView(content);
+        }
+
+        void show(String cancel, String action, Runnable accept) {
+            gap(content, 18);
+            LinearLayout actions = horizontal(content);
+            if (cancel != null) {
+                weight(actions, control(cancel, dialog::dismiss, false));
+                actions.addView(new View(MainActivity.this), new LinearLayout.LayoutParams(dp(10), 1));
+            }
+            weight(actions, control(action, accept, true));
+            Window window = dialog.getWindow();
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setDimAmount(.32f);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            window.setLayout(Math.min(dp(396), getResources().getDisplayMetrics().widthPixels - dp(40)), -2);
+            dialog.setCanceledOnTouchOutside(true);
+            dialog.show();
+        }
+    }
+
+    private void confirmEnd(JSONObject active) {
+        Modal modal = new Modal("结束本次专注？", Icon.CLOCK, BLUE, TINT);
+        text(modal.content, active.optString("task"), 18, INK, true);
+        gap(modal.content, 5);
+        text(modal.content, "已专注的时间会保存到专注记录中。", 14, MUTED, false);
+        modal.show("取消", "保存并结束", () -> {
+            modal.dialog.dismiss();
+            if (!settleIfDue() && session() != null && active.optString("id").equals(session().optString("id"))) {
+                interruptSession();
+            }
+            render();
+        });
+    }
+
     private void editHabit(String id, String name) {
+        Modal modal = new Modal(id == null ? "新建习惯" : "重命名习惯", Icon.GROWTH, GREEN, MINT);
+        TextView label = text(modal.content, "习惯名称", 13, MUTED, true);
+        gap(modal.content, 7);
         EditText input = new EditText(this);
+        input.setId(View.generateViewId());
+        label.setLabelFor(input.getId());
         input.setSingleLine(true);
-        input.setHint("习惯名称");
+        input.setHint("例如，晚饭后散步");
+        input.setTextSize(16);
+        input.setTextColor(INK);
+        input.setHintTextColor(MUTED);
+        input.setMinHeight(dp(52));
+        input.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable field = surface(0xfff7f9fd, 12);
+        field.setStroke(dp(1), 0xffafc3f5);
+        input.setBackground(field);
+        modal.content.addView(input);
         input.setText(name);
         input.setSelection(name.length());
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(id == null ? "新建习惯" : "重命名习惯")
-                .setView(input)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", null)
-                .create();
+        Dialog dialog = modal.dialog;
         habitDialog = dialog;
         dialog.setOnDismissListener(ignored -> habitDialog = null);
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+        modal.show("取消", "保存", () -> {
             String updated = input.getText().toString().trim();
             if (updated.isEmpty()) {
                 input.setError("请输入习惯名称");
@@ -1126,7 +1195,7 @@ public class MainActivity extends Activity {
                 BLUE, this::notificationSettings);
         menuRow(settings, Icon.BACKUP, "数据备份", "导出记录或从备份恢复", GREEN, this::backupOptions);
         menuRow(settings, Icon.INFO, "关于拾刻", "版本与本地数据", GREEN,
-                () -> backupMessage("拾刻 SHIKE", "版本 0.6\n每一次专注，都算数。"));
+                this::showAbout);
         LinearLayout brand = card(body, 0xffeff4ff, 11);
         LinearLayout brandRow = horizontal(brand);
         markBrand(brandRow);
@@ -1351,8 +1420,17 @@ public class MainActivity extends Activity {
     }
 
     private void backupMessage(String title, String message) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(message)
-                .setPositiveButton("知道了", null).show();
+        Modal modal = new Modal(title, Icon.INFO, BLUE, TINT);
+        text(modal.content, message, 15, INK, false);
+        modal.show(null, "知道了", modal.dialog::dismiss);
+    }
+
+    private void showAbout() {
+        Modal modal = new Modal("拾刻 SHIKE", Icon.BRAND, BLUE, TINT);
+        text(modal.content, "每一次专注，都算数。", 18, INK, true);
+        gap(modal.content, 6);
+        text(modal.content, "版本 0.6", 13, MUTED, false);
+        modal.show(null, "知道了", modal.dialog::dismiss);
     }
 
     private boolean canRestore() {
