@@ -65,6 +65,14 @@ public final class FocusAlarm extends BroadcastReceiver {
         JSONObject session = data.optJSONObject("session");
         if (session == null || session.optBoolean("paused")
                 || SystemClock.elapsedRealtime() < session.optLong("deadline")) return false;
+        if (session.optBoolean("rest")) {
+            put(data, "session", null);
+            put(data, "restFinished", true);
+            save(context, data);
+            update(context, null);
+            notifyCompletion(context, session);
+            return true;
+        }
         put(session, "actual", session.optLong("target"));
         put(session, "ended", session.optLong("wallEnd"));
         put(session, "complete", true);
@@ -95,11 +103,16 @@ public final class FocusAlarm extends BroadcastReceiver {
                 .setData(Uri.parse("shike://focus/record/" + id))
                 .putExtra(RECORD_ID, id)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        boolean rest = record.optBoolean("rest");
+        if (rest) {
+            open.removeExtra(RECORD_ID);
+            open.putExtra("restFinished", true);
+        }
         PendingIntent destination = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                .setContentTitle("专注完成")
-                .setContentText(record.optString("task") + " · 已保存，点击查看记录")
+                .setContentTitle(rest ? "休息结束" : "专注完成")
+                .setContentText(rest ? "可以开始下一轮专注了" : record.optString("task") + " · 已保存，点击查看记录")
                 .setContentIntent(destination)
                 .setAutoCancel(true)
                 .build();

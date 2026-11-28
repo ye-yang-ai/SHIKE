@@ -35,7 +35,7 @@ final class FocusBackup {
         }
 
         String counts() {
-            return records + " 条专注记录、" + habits + " 个习惯、" + checkIns + " 次打卡";
+            return FocusTasks.list(data).length() + " 项待办、" + records + " 条专注记录、" + habits + " 个习惯、" + checkIns + " 次打卡";
         }
     }
 
@@ -78,7 +78,21 @@ final class FocusBackup {
         long duration = source.has("durationSeconds") ? integer(source, "durationSeconds") : DEFAULT_SECONDS;
         if (duration < 60 || duration > MAX_MINUTES * 60L || duration % 60 != 0) throw invalid();
         data.put("durationSeconds", duration);
-        data.put("task", source.has("task") ? requiredText(source, "task") : "机器学习复习");
+        data.put("task", source.has("task") ? requiredText(source, "task") : FocusTasks.FREE);
+
+        if (source.has("tasks")) {
+            JSONObject original = source.getJSONObject("tasks");
+            JSONObject tasks = new JSONObject();
+            for (Iterator<String> keys = original.keys(); keys.hasNext();) {
+                String name = keys.next();
+                if (name.trim().isEmpty() || FocusTasks.FREE.equals(name)) throw invalid();
+                tasks.put(name, flag(original, name));
+            }
+            String selected = data.getString("task");
+            if (!FocusTasks.FREE.equals(selected) && (!tasks.has(selected) || tasks.getBoolean(selected))) throw invalid();
+            data.put("tasks", tasks);
+        }
+        FocusTasks.list(data); // Older backups only stored the selected task.
 
         JSONObject records = new JSONObject();
         JSONObject originalRecords = source.getJSONObject("records");

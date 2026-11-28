@@ -55,6 +55,8 @@ public class MainActivity extends Activity {
     private boolean shortTest;
     private String recordId;
     private String habitId;
+    private boolean taskListOpen;
+    private TextView miniTimer;
     private LocalDate renderedDate;
     private Dialog habitDialog;
 
@@ -81,6 +83,7 @@ public class MainActivity extends Activity {
             } else if (clock != null) {
                 updateDial();
             }
+            if (miniTimer != null) miniTimer.setText(format(remaining()) + "   ›");
             handler.postDelayed(this, 250);
         }
     };
@@ -99,6 +102,7 @@ public class MainActivity extends Activity {
             tab = b.getString("tab", "首页");
             selected = b.getInt("seconds", selected);
             recordId = b.getString("recordId");
+            taskListOpen = b.getBoolean("taskListOpen");
             habitId = b.getString("habitId");
             statSpan = b.getInt("statSpan");
             periodOffset = b.getInt("periodOffset");
@@ -120,6 +124,7 @@ public class MainActivity extends Activity {
         state.putString("tab", tab);
         state.putInt("seconds", selected);
         state.putString("recordId", recordId);
+        state.putBoolean("taskListOpen", taskListOpen);
         state.putString("habitId", habitId);
         state.putInt("statSpan", statSpan);
         state.putInt("periodOffset", periodOffset);
@@ -137,8 +142,9 @@ public class MainActivity extends Activity {
     }
     private void openRecord(Intent intent) {
         recordId = intent.getStringExtra(FocusAlarm.RECORD_ID);
-        if (recordId != null) {
-            tab = "统计";
+        if (recordId != null || intent.getBooleanExtra("restFinished", false)) {
+            taskListOpen = false;
+            tab = recordId == null ? "首页" : "统计";
             habitId = null;
             historyOpen = false;
             reportDay = null;
@@ -181,24 +187,74 @@ public class MainActivity extends Activity {
         save();
         FocusAlarm.update(this, null);
     }
-    private void toggle(){
-        if(settleIfDue()){render();return;}
-        JSONObject s=session();
-        if(s==null){s=new JSONObject();put(s,"id",UUID.randomUUID().toString());put(s,"target",selected*1000L);put(s,"left",selected*1000L);put(s,"task",data.optString("task","机器学习复习"));put(s,"paused",true);put(data,"session",s);}
-        if(s.optBoolean("paused")){
-            put(s,"deadline",SystemClock.elapsedRealtime()+s.optLong("left"));
-            put(s,"wallEnd",System.currentTimeMillis()+s.optLong("left"));put(s,"paused",false);
-        }else{put(s,"left",remaining());put(s,"paused",true);}
+    private void toggle() {
+        if (settleIfDue()) {
+            render();
+            return;
+        }
+        JSONObject active = session();
+        if (active == null) {
+            active = newSession(selected, false);
+            put(data, "restFinished", null);
+        }
+        if (active.optBoolean("paused")) {
+            resumeTimer(active);
+        } else {
+            put(active, "left", remaining());
+            put(active, "paused", true);
+        }
+        saveTimer(active);
+    }
+
+    private void resumeTimer(JSONObject active) {
+        long left = active.optLong("left");
+        put(active, "deadline", SystemClock.elapsedRealtime() + left);
+        put(active, "wallEnd", System.currentTimeMillis() + left);
+        put(active, "paused", false);
+    }
+
+    private void saveTimer(JSONObject active) {
         save();
-        FocusAlarm.update(this, session());
+        FocusAlarm.update(this, active);
         render();
-        if (Build.VERSION.SDK_INT >= 33 && !session().optBoolean("paused")
+        if (Build.VERSION.SDK_INT >= 33 && !active.optBoolean("paused")
                 && !getPreferences(0).getBoolean("askedNotifications", false)
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             getPreferences(0).edit().putBoolean("askedNotifications", true).apply();
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
     }
+    private JSONObject newSession(int seconds, boolean rest) {
+        JSONObject s = new JSONObject();
+        put(s, "id", UUID.randomUUID().toString());
+        put(s, "target", seconds * 1000L);
+        put(s, "left", seconds * 1000L);
+        put(s, "paused", true);
+        put(s, "rest", rest);
+        put(s, "task", data.optString("task", FocusTasks.FREE));
+        put(data, "session", s);
+        return s;
+    }
+
+    private void startRest() {
+        data = FocusAlarm.load(this);
+        if (session() != null) { render(); return; }
+        JSONObject rest = newSession(5 * 60, true);
+        resumeTimer(rest);
+        saveTimer(rest);
+    }
+
+    private void finishRest() {
+        data = FocusAlarm.load(this);
+        if (session() != null && session().optBoolean("rest")) {
+            put(data, "session", null);
+            put(data, "restFinished", true);
+            save();
+            FocusAlarm.update(this, null);
+        }
+        render();
+    }
+
     private String format(long ms){long sec=(ms+999)/1000;return String.format(Locale.ROOT,"%02d:%02d",sec/60,sec%60);}
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -230,7 +286,7 @@ public class MainActivity extends Activity {
         view.setStateListAnimator(null);
         view.setMinHeight(dp(48));
         view.setPadding(dp(10), dp(6), dp(10), dp(6));
-        view.setOnClickListener(ignored -> action.run());
+        clickable(view, action);
         return view;
     }
 
@@ -357,7 +413,7 @@ public class MainActivity extends Activity {
         return minutes == 0 ? seconds + " 秒" : minutes + " 分 " + seconds % 60 + " 秒";
     }
 
-    private void overviewTile(LinearLayout row, Icon glyph, String title, String value, boolean mint) {
+    private void overviewTile(LinearLayout row, Icon glyph, String title, String value, boolean mint, Runnable action) {
         LinearLayout tile = stack();
         tile.setBackground(surface(mint ? 0xffedf9f4 : 0xfff1f5ff, 10));
         tile.setPadding(dp(7), dp(8), dp(4), dp(8));
@@ -368,6 +424,8 @@ public class MainActivity extends Activity {
         gap(tile, 4);
         text(tile, title, 10, MUTED, false);
         text(tile, value, 13, INK, true);
+        tile.setContentDescription(title + "，" + value + "，查看详情");
+        clickable(tile, action);
     }
 
     private int completedHabits(Habits habits, List<JSONObject> active, LocalDate date) {
@@ -395,7 +453,7 @@ public class MainActivity extends Activity {
     private void updateDial() {
         long left = remaining();
         JSONObject active = session();
-        float progress = active == null ? .46f : Math.min(1, (float) left / Math.max(1, active.optLong("target")));
+        float progress = active == null ? 1f : Math.min(1, (float) left / Math.max(1, active.optLong("target")));
         dial.setProgress(progress);
         String value = format(left);
         if (!value.contentEquals(clock.getText())) clock.setText(value);
@@ -418,22 +476,28 @@ public class MainActivity extends Activity {
         clock.setFontFeatureSettings("tnum");
         clock.setGravity(Gravity.CENTER);
         clock.setMaxLines(1);
-        String state = active == null ? "专注时光" : active.optBoolean("paused") ? "已暂停" : "正在专注";
+        boolean rest = active != null && active.optBoolean("rest");
+        String state = active == null ? "准备专注" : active.optBoolean("paused") ? "已暂停" : rest ? "正在休息" : "正在专注";
         text(center, state, 12, MUTED, false).setGravity(Gravity.CENTER);
         gap(center, 9);
-        String action = active == null ? "开始专注" : active.optBoolean("paused") ? "继续专注" : "暂停";
+        String action = active == null ? "开始专注" : active.optBoolean("paused") ? (rest ? "继续休息" : "继续专注") : "暂停";
         LinearLayout start = new LinearLayout(this);
         start.setGravity(Gravity.CENTER);
         GradientDrawable blue = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xff4779f9, 0xff1848ed});
+                new int[]{0xff557fff, 0xff294fe5});
         blue.setCornerRadius(dp(26));
         start.setBackground(blue);
-        glyph(start, "暂停".equals(action) ? Icon.PAUSE : Icon.PLAY, 0xffffffff, 13);
+        start.setElevation(dp(2));
+        FrameLayout actionIcon = new FrameLayout(this);
+        actionIcon.setBackground(surface(0x35ffffff, 12));
+        actionIcon.addView(icon("暂停".equals(action) ? Icon.PAUSE : Icon.PLAY, 0xffffffff),
+                new FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER));
+        start.addView(actionIcon, new LinearLayout.LayoutParams(dp(22), dp(22)));
         TextView caption = text(start, action, 14, 0xffffffff, true);
         caption.setPadding(dp(5), 0, 0, 0);
         FrameLayout touch = new FrameLayout(this);
-        touch.addView(start, new FrameLayout.LayoutParams(-1, dp(34), Gravity.CENTER));
-        center.addView(touch, new LinearLayout.LayoutParams(dp(120), dp(48)));
+        touch.addView(start, new FrameLayout.LayoutParams(-1, dp(40), Gravity.CENTER));
+        center.addView(touch, new LinearLayout.LayoutParams(dp(128), dp(48)));
         touch.setContentDescription(action);
         clickable(touch, this::toggle);
         updateDial();
@@ -441,16 +505,17 @@ public class MainActivity extends Activity {
 
     private void home() {
         LocalDate date = localToday();
-        pageTitle(date.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)), "今天也留一点时间给自己");
+        pageTitle(date.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)), null);
         JSONObject active = session();
-        String task = active == null ? data.optString("task", "机器学习复习") : active.optString("task");
+        String task = active == null ? data.optString("task", FocusTasks.FREE) : active.optString("task");
         LinearLayout taskCard = card(body, 0xffffffff, 9);
         taskCard.setPadding(dp(9), dp(2), dp(9), dp(2));
         LinearLayout taskRow = horizontal(taskCard);
         LinearLayout taskControl = new LinearLayout(this);
         taskControl.setGravity(Gravity.CENTER_VERTICAL);
         weight(taskRow, taskControl);
-        TextView key = text(taskControl, "当前任务", 12, MUTED, false);
+        boolean rest = active != null && active.optBoolean("rest");
+        TextView key = text(taskControl, active == null ? "选择待办 ›" : rest ? "休息中" : "当前任务", 12, MUTED, false);
         key.setPadding(dp(3), 0, dp(8), 0);
         TextView taskName = text(taskControl, task, 15, INK, true);
         taskName.setMaxLines(1);
@@ -469,24 +534,70 @@ public class MainActivity extends Activity {
             clickable(timeChip, this::chooseDuration);
         }
         if (active != null) {
-            TextView end = text(taskRow, "提前结束", 12, BLUE, false);
-            end.setPadding(dp(8), 0, dp(4), 0);
-            end.setMinHeight(dp(48));
+            LinearLayout endTouch = new LinearLayout(this);
+            endTouch.setGravity(Gravity.CENTER);
+            endTouch.setMinimumHeight(dp(48));
+            endTouch.setPadding(dp(6), 0, 0, 0);
+            taskRow.addView(endTouch);
+            String endAction = rest ? "结束休息" : "提前结束";
+            TextView end = text(endTouch, endAction, 12, 0xff6d5260, true);
+            GradientDrawable endChip = surface(0xfffaf4f5, 12);
+            endChip.setStroke(dp(1), 0xffeadbe0);
+            end.setBackground(endChip);
+            end.setPadding(dp(10), dp(6), dp(10), dp(6));
+            endTouch.setContentDescription(endAction);
             end.setGravity(Gravity.CENTER);
-            clickable(end, () -> confirmEnd(active));
+            clickable(endTouch, () -> { if (rest) finishRest(); else confirmEnd(active); });
         }
+        if (active == null && data.optBoolean("restFinished"))
+            text(body, "休息结束，可以开始下一轮了", 14, GREEN, true).setGravity(Gravity.CENTER);
         showDial(active);
+        if (active == null) {
+            List<JSONObject> recent = overview.day(date).sessions;
+            if (!recent.isEmpty()) {
+                JSONObject last = recent.get(0);
+                LinearLayout result = card(body, 0xfff2faf6, 12);
+                heading(result, last.optBoolean("complete") ? "本轮专注已完成" : "提前结束 · 已保存",
+                        "查看记录  ›", () -> { recordId = last.optString("id"); render(); });
+                text(result, last.optString("task") + " · " + durationText(last.optLong("actual"))
+                        + " · " + timestamp(last).substring(11), 14, INK, false);
+                if (last.optBoolean("complete") && !data.optBoolean("restFinished")) {
+                    gap(result, 8);
+                    result.addView(control("休息 5 分钟", this::startRest, false));
+                }
+            }
+            LinearLayout tasks = card(body, 0xffffffff, 12);
+            JSONObject items = FocusTasks.list(data);
+            List<String> pending = new ArrayList<>();
+            for (Iterator<String> names = items.keys(); names.hasNext();) {
+                String name = names.next();
+                if (!items.optBoolean(name)) pending.add(name);
+            }
+            heading(tasks, "我的待办 · " + pending.size() + " 项待做", "查看全部  ›", this::chooseTask);
+            for (String name : pending.subList(0, Math.min(2, pending.size()))) {
+                LinearLayout row = horizontal(tasks);
+                mark(row, Icon.BOOK, BLUE, TINT, 30);
+                LinearLayout caption = stack();
+                weight(row, caption);
+                TextView title = text(caption, name, 15, INK, true);
+                title.setMaxLines(2);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                iconAction(row, Icon.PLAY, "开始专注：" + name, () -> selectTask(name, true));
+            }
+            tasks.addView(control("＋ 新建待办", this::createTask, false));
+        }
+
 
         Habits habits = new Habits(data);
         List<JSONObject> current = habits.list(false);
         FocusOverview.Totals today = overview.day(date).totals;
         LinearLayout summary = card(body, 0xffffffff, 10);
-        heading(summary, "今日概览", "查看详情  ›", () -> selectTab("统计"));
+        heading(summary, "今日概览", "查看今日  ›", () -> showDay(date));
         LinearLayout tiles = horizontal(summary);
-        overviewTile(tiles, Icon.CLOCK, "今日专注", shortDuration(today.duration), false);
-        overviewTile(tiles, Icon.TARGET, "专注次数", today.completed + " 次", true);
-        overviewTile(tiles, Icon.CHECK, "打卡完成", completedHabits(habits, current, date) + "/" + current.size() + " 项", false);
-        overviewTile(tiles, Icon.FLAME, "连续打卡", longestActiveStreak(habits, current, date) + " 天", true);
+        overviewTile(tiles, Icon.CLOCK, "今日专注", shortDuration(today.duration), false, () -> showDay(date));
+        overviewTile(tiles, Icon.TARGET, "专注次数", today.completed + " 次", true, () -> showDay(date));
+        overviewTile(tiles, Icon.CHECK, "打卡完成", completedHabits(habits, current, date) + "/" + current.size() + " 项", false, () -> selectTab("打卡"));
+        overviewTile(tiles, Icon.FLAME, "连续打卡", longestActiveStreak(habits, current, date) + " 天", true, () -> showStreaks(habits, current, date));
         LinearLayout checkIns = card(body, 0xffffffff, 10);
         heading(checkIns, "今日打卡", "全部习惯  ›", () -> openHabit(null));
         if (current.isEmpty()) text(checkIns, "暂无习惯", 13, MUTED, false);
@@ -496,14 +607,78 @@ public class MainActivity extends Activity {
     }
 
     private void chooseTask() {
-        String[] tasks = {"机器学习复习", "阅读", "自由专注"};
-        new AlertDialog.Builder(this).setTitle("选择任务").setItems(tasks, (dialog, index) -> {
+        taskListOpen = true;
+        render();
+    }
+
+    private void createTask() {
+        Modal modal = new Modal("新建待办", Icon.PLUS, BLUE, TINT);
+        EditText input = modal.field("待办名称", "例如，读完第三章");
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+        modal.show("取消", "保存并选用", () -> {
+            String name = input.getText().toString().trim();
             data = FocusAlarm.load(this);
-            if (session() != null) return;
-            put(data, "task", tasks[index]);
-            save();
-            render();
-        }).show();
+            JSONObject items = FocusTasks.list(data);
+            if (name.isEmpty() || items.has(name) || FocusTasks.FREE.equals(name)) {
+                input.setError(name.isEmpty() ? "请输入待办名称" : "名称已存在，请换一个");
+                return;
+            }
+            if (session() == null) {
+                put(items, name, false);
+                selectTask(name, false);
+            }
+            modal.dialog.dismiss();
+        });
+    }
+
+    private void selectTask(String name, boolean start) {
+        put(data, "task", name);
+        save();
+        taskListOpen = false;
+        if (start) toggle(); else render();
+    }
+
+    private void taskList() {
+        JSONObject items = FocusTasks.list(data);
+        pageTitle("我的待办", null);
+        addButton("＋ 新建待办", this::createTask, true);
+        for (boolean done : new boolean[]{false, true}) {
+            LinearLayout group = card(body, 0xffffffff, 12);
+            heading(group, done ? "已完成" : "待做", null, null);
+            int count = 0;
+            List<String> names = new ArrayList<>();
+            items.keys().forEachRemaining(names::add);
+            for (String name : names) {
+                if (items.optBoolean(name) != done) continue;
+                count++;
+                LinearLayout row = horizontal(group);
+                CheckBox check = new CheckBox(this);
+                check.setChecked(done);
+                check.setMinWidth(dp(48));
+                check.setMinHeight(dp(48));
+                check.setContentDescription((done ? "恢复待办 " : "完成待办 ") + name);
+                row.addView(check);
+                check.setOnClickListener(v -> {
+                    put(FocusTasks.list(data), name, !done);
+                    if (!done && name.equals(data.optString("task"))) put(data, "task", FocusTasks.FREE);
+                    save();
+                    render();
+                });
+                LinearLayout content = stack();
+                weight(row, content);
+                text(content, name, 16, done ? MUTED : INK, !done);
+                if (!done) {
+                    content.setGravity(Gravity.CENTER_VERTICAL);
+                    content.setMinimumHeight(dp(48));
+                    text(content, name.equals(data.optString("task")) ? "当前选用" : "选用待办", 12, BLUE, false);
+                    clickable(content, () -> selectTask(name, false));
+                    iconAction(row, Icon.PLAY, "开始专注：" + name, () -> selectTask(name, true));
+                }
+                line(group);
+            }
+            if (count == 0) text(group, done ? "完成的待办会出现在这里" : "添加一件今天想完成的事", 14, MUTED, false);
+        }
+        button("选用自由专注", () -> selectTask(FocusTasks.FREE, false));
     }
 
     private void openHabit(String id) {
@@ -544,8 +719,8 @@ public class MainActivity extends Activity {
         title.setMaxLines(1);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         text(nameBox, "每日一次", 11, MUTED, false);
-        nameBox.setContentDescription(name + " · 详情");
-        clickable(nameBox, () -> openHabit(id));
+        row.setContentDescription(name + " · 详情");
+        clickable(row, () -> openHabit(id));
 
         LinearLayout status = new LinearLayout(this);
         status.setMinimumHeight(dp(48));
@@ -558,6 +733,17 @@ public class MainActivity extends Activity {
         status.setContentDescription(name + (done ? " · 撤销打卡" : " · 打卡"));
         clickable(status, () -> toggleHabit(id));
         line(card);
+    }
+
+    private void showStreaks(Habits habits, List<JSONObject> active, LocalDate date) {
+        Modal modal = new Modal("连续打卡明细", Icon.FLAME, GREEN, MINT);
+        text(modal.content, "连续天数取当前习惯中最长的一项。", 14, MUTED, false);
+        if (active.isEmpty()) text(modal.content, "暂无进行中的习惯", 15, INK, false);
+        for (JSONObject habit : active) {
+            gap(modal.content, 8);
+            text(modal.content, habit.optString("name") + " · " + habits.streak(habit, date) + " 天", 16, INK, true);
+        }
+        modal.show(null, "知道了", modal.dialog::dismiss);
     }
 
     private void habitsOverview() {
@@ -574,6 +760,7 @@ public class MainActivity extends Activity {
         streakTitle(heroText, "连续打卡", longestActiveStreak(habits, active, date), GREEN);
         text(heroText, "今日已完成 " + done + " / " + active.size() + " 项", 12, MUTED, false);
 
+        clickable(hero, () -> showStreaks(habits, active, date));
         LinearLayout week = card(body, 0xffffffff, 10);
         LinearLayout weekRow = horizontal(week);
         LocalDate monday = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
@@ -585,11 +772,18 @@ public class MainActivity extends Activity {
             weight(weekRow, column);
             text(column, weekdays()[day], 11, MUTED, false);
             gap(column, 4);
-            TextView mark = text(column, checked ? "✓" : "○", 15, item.equals(date) ? 0xffffffff : checked ? GREEN : MUTED, true);
+            TextView mark = text(column, String.valueOf(item.getDayOfMonth()), 14, item.equals(date) ? 0xffffffff : checked ? GREEN : MUTED, true);
             mark.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
             mark.setGravity(Gravity.CENTER);
             mark.setBackground(surface(item.equals(date) ? BLUE : checked ? MINT : 0xfff4f6fb, 15));
-            column.setContentDescription(item + (checked ? " 有打卡" : " 无打卡"));
+            column.setMinimumHeight(dp(52));
+            if (checked) {
+                View dot = new View(this);
+                dot.setBackground(surface(GREEN, 2));
+                column.addView(dot, new LinearLayout.LayoutParams(dp(4), dp(4)));
+            }
+            column.setContentDescription(item + (checked ? " 有打卡" : " 无打卡") + "，查看日期明细");
+            clickable(column, () -> showDay(item));
         }
 
         LinearLayout today = card(body, 0xffffffff, 10);
@@ -657,6 +851,33 @@ public class MainActivity extends Activity {
             panel.addView(content);
         }
 
+        EditText field(String title, String hint) {
+            TextView label = text(content, title, 13, MUTED, true);
+            gap(content, 7);
+            EditText input = new EditText(MainActivity.this);
+            input.setId(View.generateViewId());
+            label.setLabelFor(input.getId());
+            input.setSingleLine(true);
+            input.setHint(hint);
+            input.setTextSize(16);
+            input.setTextColor(INK);
+            input.setHintTextColor(MUTED);
+            input.setMinHeight(dp(52));
+            input.setPadding(dp(14), dp(8), dp(14), dp(8));
+            GradientDrawable field = surface(0xfff7f9fd, 12);
+            field.setStroke(dp(1), 0xffafc3f5);
+            input.setBackground(field);
+            content.addView(input);
+            return input;
+        }
+
+        void option(String title, Icon symbol, String subtitle, Runnable action) {
+            menuRow(content, symbol, title, subtitle, BLUE, () -> {
+                dialog.dismiss();
+                action.run();
+            });
+        }
+
         void show(String cancel, String action, Runnable accept) {
             gap(content, 18);
             LinearLayout actions = horizontal(content);
@@ -664,7 +885,7 @@ public class MainActivity extends Activity {
                 weight(actions, control(cancel, dialog::dismiss, false));
                 actions.addView(new View(MainActivity.this), new LinearLayout.LayoutParams(dp(10), 1));
             }
-            weight(actions, control(action, accept, true));
+            weight(actions, control(action, accept, cancel != null || !"取消".equals(action)));
             Window window = dialog.getWindow();
             window.setBackgroundDrawableResource(android.R.color.transparent);
             window.setDimAmount(.32f);
@@ -691,22 +912,7 @@ public class MainActivity extends Activity {
 
     private void editHabit(String id, String name) {
         Modal modal = new Modal(id == null ? "新建习惯" : "重命名习惯", Icon.GROWTH, GREEN, MINT);
-        TextView label = text(modal.content, "习惯名称", 13, MUTED, true);
-        gap(modal.content, 7);
-        EditText input = new EditText(this);
-        input.setId(View.generateViewId());
-        label.setLabelFor(input.getId());
-        input.setSingleLine(true);
-        input.setHint("例如，晚饭后散步");
-        input.setTextSize(16);
-        input.setTextColor(INK);
-        input.setHintTextColor(MUTED);
-        input.setMinHeight(dp(52));
-        input.setPadding(dp(14), dp(8), dp(14), dp(8));
-        GradientDrawable field = surface(0xfff7f9fd, 12);
-        field.setStroke(dp(1), 0xffafc3f5);
-        input.setBackground(field);
-        modal.content.addView(input);
+        EditText input = modal.field("习惯名称", "例如，晚饭后散步");
         input.setText(name);
         input.setSelection(name.length());
         Dialog dialog = modal.dialog;
@@ -746,15 +952,17 @@ public class MainActivity extends Activity {
             button("重命名", () -> editHabit(habitId, name));
             button("归档习惯", () -> {
                 String id = habitId;
-                new AlertDialog.Builder(this).setTitle("归档「" + name + "」？")
-                        .setMessage("归档后从今日目标移除，历史打卡仍可查看。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("归档", (dialog, which) -> {
-                            data = FocusAlarm.load(this);
-                            put(new Habits(data).get(id), "archived", true);
-                            save();
-                            openHabit(null);
-                        }).show();
+                Modal modal = new Modal("归档习惯", Icon.BACKUP, GREEN, MINT);
+                text(modal.content, name, 18, INK, true);
+                gap(modal.content, 6);
+                text(modal.content, "归档后从今日目标移除，历史打卡仍可查看。", 14, MUTED, false);
+                modal.show("取消", "归档", () -> {
+                    modal.dialog.dismiss();
+                    data = FocusAlarm.load(this);
+                    put(new Habits(data).get(id), "archived", true);
+                    save();
+                    openHabit(null);
+                });
             });
         }
         label("打卡历史", 18);
@@ -776,7 +984,7 @@ public class MainActivity extends Activity {
     }
 
     private void stats() {
-        pageTitle("统计", "让每一次专注都看得见");
+        pageTitle("统计", null);
         LocalDate today = localToday();
         LocalDate first;
         LocalDate end;
@@ -822,6 +1030,26 @@ public class MainActivity extends Activity {
         LinearLayout pair = horizontal(metrics);
         metricTrend(pair, Icon.TARGET, "专注次数", totals.completed, first, end, false);
         metricTrend(pair, Icon.CHECK, "习惯打卡", totals.checkIns, first, end, true);
+
+        LinearLayout allocation = card(body, 0xffffffff, 12);
+        heading(allocation, "专注用在哪里", null, null);
+        List<Map.Entry<String, Long>> ranked = overview.taskDurations(first, end);
+        if (ranked.isEmpty()) text(allocation, "这个周期还没有专注时长", 14, MUTED, false);
+        for (Map.Entry<String, Long> item : ranked.subList(0, Math.min(3, ranked.size()))) {
+            LinearLayout row = horizontal(allocation);
+            LinearLayout caption = stack();
+            weight(row, caption);
+            text(caption, item.getKey(), 15, INK, true);
+            text(row, shortDuration(item.getValue()), 14, BLUE, true);
+            gap(allocation, 4);
+            ProgressBar share = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            share.setProgress((int) Math.round(100d * item.getValue() / totals.duration));
+            share.setContentDescription("占本周期专注时长 " + share.getProgress() + "%");
+            share.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
+            allocation.addView(share);
+            gap(allocation, 6);
+        }
+        if (ranked.size() > 3) text(allocation, "按专注时长展示前三项", 12, MUTED, false);
 
         LinearLayout heatmap = card(body, 0xffffffff, 11);
         heading(heatmap, "专注热力图", "查看日历  ›", () -> selectTab("成长"));
@@ -997,10 +1225,10 @@ public class MainActivity extends Activity {
         LinearLayout awards = card(body, 0xffffffff, 11);
         heading(awards, "我的成就", null, null);
         LinearLayout awardRow = horizontal(awards);
-        achievement(awardRow, R.drawable.badge_first_focus, "初次专注", total.completed >= 1);
-        achievement(awardRow, R.drawable.badge_ten_sessions, "专注十次", total.completed >= 10);
-        achievement(awardRow, R.drawable.badge_focus_hour, "专注一小时", total.duration >= 3600000);
-        achievement(awardRow, R.drawable.badge_ten_checkins, "打卡十次", total.checkIns >= 10);
+        achievement(awardRow, R.drawable.badge_first_focus, "初次专注", total.completed, 1, "次专注");
+        achievement(awardRow, R.drawable.badge_ten_sessions, "专注十次", total.completed, 10, "次专注");
+        achievement(awardRow, R.drawable.badge_focus_hour, "专注一小时", total.duration / 60000, 60, "分钟专注");
+        achievement(awardRow, R.drawable.badge_ten_checkins, "打卡十次", total.checkIns, 10, "次打卡");
 
         LinearLayout goals = card(body, 0xffffffff, 11);
         heading(goals, "成长记录", null, null);
@@ -1097,7 +1325,8 @@ public class MainActivity extends Activity {
         return image;
     }
 
-    private void achievement(LinearLayout row, int drawable, String name, boolean reached) {
+    private void achievement(LinearLayout row, int drawable, String name, long progress, int goal, String unit) {
+        boolean reached = progress >= goal;
         LinearLayout cell = stack();
         cell.setGravity(Gravity.CENTER);
         weight(row, cell);
@@ -1111,6 +1340,16 @@ public class MainActivity extends Activity {
         status.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         status.setPadding(dp(8), dp(2), dp(8), dp(2));
         status.setBackground(surface(reached ? MINT : TINT, 10));
+        clickable(cell, () -> {
+            Modal modal = new Modal(name, Icon.TARGET, BLUE, TINT);
+            LinearLayout details = horizontal(modal.content);
+            details.addView(illustration(drawable), new LinearLayout.LayoutParams(dp(64), dp(64)));
+            LinearLayout words = stack();
+            weight(details, words);
+            text(words, reached ? "已获得这枚徽章" : "尚未达成", 16, INK, true);
+            text(words, "累计 " + progress + " / " + goal + " " + unit, 14, MUTED, false);
+            modal.show(null, "知道了", modal.dialog::dismiss);
+        });
     }
 
     private void milestone(LinearLayout parent, String title, long progress, int goal, String unit) {
@@ -1206,9 +1445,10 @@ public class MainActivity extends Activity {
     }
 
     private void backupOptions() {
-        new AlertDialog.Builder(this).setTitle("数据备份")
-                .setItems(new String[]{"导出备份", "恢复备份"}, (dialog, which) -> pickBackup(which == 0))
-                .setNegativeButton("取消", null).show();
+        Modal modal = new Modal("数据备份", Icon.BACKUP, GREEN, MINT);
+        modal.option("导出备份", Icon.BACKUP, "保存一份本机数据到文件", () -> pickBackup(true));
+        modal.option("恢复备份", Icon.BOOK, "选择备份文件，预览后恢复", () -> pickBackup(false));
+        modal.show(null, "取消", modal.dialog::dismiss);
     }
 
     private String timestamp(JSONObject record) {
@@ -1229,20 +1469,29 @@ public class MainActivity extends Activity {
 
     private void recordDetails() {
         JSONObject record = data.optJSONObject("records").optJSONObject(recordId);
-        label("专注记录详情", 25);
+        pageTitle("专注记录详情", null);
         if (record == null) {
             label("这条记录已不可用", 16);
         } else {
-            label(record.optString("task"), 20);
-            label("专注时长 " + format(record.optLong("actual")), 18);
-            label("结束时间 " + timestamp(record), 16);
-            label(record.optBoolean("complete") ? "已完成" : "提前结束", 16);
+            boolean complete = record.optBoolean("complete");
+            LinearLayout result = card(body, complete ? 0xffeffaf5 : 0xffffffff, 18);
+            text(result, complete ? "已完成" : "提前结束 · 已保存", 14, complete ? GREEN : MUTED, true);
+            gap(result, 8);
+            text(result, record.optString("task"), 21, INK, true);
+            text(result, format(record.optLong("actual")), 38, INK, true);
+            text(result, "实际专注时长", 13, MUTED, false);
+            gap(result, 14);
+            line(result);
+            gap(result, 12);
+            text(result, "计划时长  " + durationText(record.optLong("target", record.optLong("actual"))), 14, MUTED, false);
+            text(result, "结束时间  " + timestamp(record), 14, MUTED, false);
         }
         String source = reportDay != null ? "日期明细" : ("我的".equals(tab) ? "专注历史" : tab);
         button("返回" + source, () -> { recordId = null; render(); });
     }
 
     private void selectTab(String name) {
+        taskListOpen = false;
         tab = name;
         recordId = null;
         habitId = null;
@@ -1261,6 +1510,9 @@ public class MainActivity extends Activity {
             render();
         } else if ("打卡".equals(tab) && habitId != null) {
             openHabit(null);
+        } else if (taskListOpen) {
+            taskListOpen = false;
+            render();
         } else if (historyOpen) {
             historyOpen = false;
             render();
@@ -1273,6 +1525,7 @@ public class MainActivity extends Activity {
 
     private void render() {
         renderedDate = localToday();
+        miniTimer = null;
         clock = null;
         dial = null;
         overview = new FocusOverview(data);
@@ -1291,7 +1544,7 @@ public class MainActivity extends Activity {
         body.setPadding(dp(13), dp(3), dp(13), dp(12));
         canvas.addView(body, new FrameLayout.LayoutParams(-1, -2));
 
-        boolean nested = recordId != null || reportDay != null || habitId != null || historyOpen;
+        boolean nested = taskListOpen || recordId != null || reportDay != null || habitId != null || historyOpen;
         toolbar(nested);
         if (recordId != null) {
             recordDetails();
@@ -1299,12 +1552,28 @@ public class MainActivity extends Activity {
             dayDetails();
         } else {
             switch (tab) {
-                case "首页": home(); break;
+                case "首页": if (taskListOpen) taskList(); else home(); break;
                 case "打卡": if (habitId == null) habitsOverview(); else habitDetails(); break;
                 case "统计": stats(); break;
                 case "成长": growth(); break;
                 default: profile(); break;
             }
+        }
+        JSONObject active = session();
+        if (active != null && (!"首页".equals(tab) || nested)) {
+            LinearLayout bar = horizontal(root);
+            bar.setPadding(dp(16), 0, dp(16), 0);
+            bar.setMinimumHeight(dp(48));
+            bar.setBackgroundColor(TINT);
+            LinearLayout content = stack();
+            weight(bar, content);
+            String state = active.optBoolean("rest") ? "休息" : "专注";
+            if (active.optBoolean("paused")) state += "已暂停";
+            TextView title = text(content, state + " · " + active.optString("task"), 14, BLUE, true);
+            title.setSingleLine(true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            miniTimer = text(bar, format(remaining()) + "   ›", 15, BLUE, true);
+            clickable(bar, () -> selectTab("首页"));
         }
         bottomNav(root);
     }
@@ -1355,36 +1624,39 @@ public class MainActivity extends Activity {
     }
 
     private void chooseDuration() {
-        ArrayList<String> names = new ArrayList<>(Arrays.asList("15 分钟", "25 分钟", "45 分钟", "60 分钟", "自定义时长"));
-        if (shortTest) names.add("30 秒验收");
+        Modal modal = new Modal("选择时长", Icon.CLOCK, BLUE, TINT);
+        text(modal.content, "当前时长 · " + (selected == 30 ? "30 秒" : selected / 60 + " 分钟"), 13, MUTED, true);
         int[] presets = {15, 25, 45, 60};
-        new AlertDialog.Builder(this).setTitle("选择时长").setItems(names.toArray(new String[0]), (dialog, index) -> {
-            if (index < presets.length) {
-                saveDuration(presets[index]);
-            } else if (index == presets.length) {
-                customDuration();
-            } else {
-                selected = 30;
-                render();
+        for (int i = 0; i < presets.length; i += 2) {
+            gap(modal.content, 9);
+            LinearLayout row = horizontal(modal.content);
+            for (int j = i; j < i + 2; j++) {
+                int minutes = presets[j];
+                boolean chosen = selected == minutes * 60;
+                Button button = control(minutes + " 分钟", () -> {
+                    modal.dialog.dismiss();
+                    saveDuration(minutes);
+                }, chosen);
+                button.setSelected(chosen);
+                if (j > i) row.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+                weight(row, button);
             }
-        }).show();
+        }
+        gap(modal.content, 10);
+        modal.option("自定义时长", Icon.CLOCK, "1 至 " + FocusBackup.MAX_MINUTES + " 分钟", this::customDuration);
+        if (shortTest) modal.option("30 秒验收", Icon.PLAY, null, () -> { selected = 30; render(); });
+        modal.show(null, "取消", modal.dialog::dismiss);
     }
 
     private void customDuration() {
-        EditText input = new EditText(this);
-        input.setSingleLine();
+        Modal modal = new Modal("自定义时长", Icon.CLOCK, BLUE, TINT);
+        EditText input = modal.field("专注时长（分钟）", "1 至 " + FocusBackup.MAX_MINUTES);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setHint("分钟");
         input.setText(String.valueOf(data.optInt("durationSeconds", FocusBackup.DEFAULT_SECONDS) / 60));
         input.selectAll();
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("自定义时长")
-                .setMessage("输入 1 到 " + FocusBackup.MAX_MINUTES + " 分钟")
-                .setView(input)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存时长", null)
-                .create();
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+        gap(modal.content, 6);
+        text(modal.content, "可设置 1 至 " + FocusBackup.MAX_MINUTES + " 分钟", 12, MUTED, false);
+        modal.show("取消", "保存时长", () -> {
             int minutes;
             try {
                 minutes = Integer.parseInt(input.getText().toString().trim());
@@ -1395,7 +1667,7 @@ public class MainActivity extends Activity {
                 input.setError("请输入 1 到 " + FocusBackup.MAX_MINUTES + " 的整数");
                 return;
             }
-            dialog.dismiss();
+            modal.dialog.dismiss();
             saveDuration(minutes);
         });
     }
@@ -1500,13 +1772,15 @@ public class MainActivity extends Activity {
         new Habits(data);
         int records = data.optJSONObject("records").length();
         int habits = data.optJSONObject("habits").length();
-        new AlertDialog.Builder(this).setTitle("恢复预览")
-                .setMessage("备份含 " + snapshot.counts() + "。\n\n"
-                        + "恢复会替换本机的 " + records + " 条专注记录、" + habits
-                        + " 个习惯及其打卡历史，同时恢复上次任务与时长。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确认恢复", (dialog, which) -> restoreBackup(snapshot))
-                .show();
+        Modal modal = new Modal("恢复预览", Icon.BACKUP, GREEN, MINT);
+        text(modal.content, "备份含 " + snapshot.counts() + "。", 16, INK, true);
+        gap(modal.content, 9);
+        text(modal.content, "恢复会替换本机的 " + records + " 条专注记录、" + habits
+                + " 个习惯及其打卡历史，同时替换待办清单、上次任务与时长。", 14, MUTED, false);
+        modal.show("取消", "确认恢复", () -> {
+            modal.dialog.dismiss();
+            restoreBackup(snapshot);
+        });
     }
 
     private void restoreBackup(FocusBackup.Snapshot snapshot) {

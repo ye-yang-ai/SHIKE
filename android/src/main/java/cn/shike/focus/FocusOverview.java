@@ -7,6 +7,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import org.json.JSONObject;
@@ -81,6 +82,19 @@ final class FocusOverview {
     }
 
     Totals all() { return combine(days.values()); }
+
+    List<Map.Entry<String, Long>> taskDurations(LocalDate first, LocalDate endExclusive) {
+        Map<String, Long> durations = new TreeMap<>();
+        for (Day day : days.subMap(first, true, endExclusive, false).values()) {
+            for (JSONObject record : day.sessions) {
+                long actual = record.optLong("actual");
+                if (actual > 0) durations.merge(record.optString("task"), actual, Long::sum);
+            }
+        }
+        List<Map.Entry<String, Long>> ranked = new ArrayList<>(durations.entrySet());
+        ranked.sort(Map.Entry.<String, Long>comparingByValue().reversed());
+        return ranked;
+    }
 
     private Totals combine(Iterable<Day> span) {
         Totals result = new Totals();
