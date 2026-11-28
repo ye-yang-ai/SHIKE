@@ -1,0 +1,31 @@
+{
+  "模拟器": "emulator-5554 / API 37",
+  "重启保留任务及时长": true,
+  "打开系统通知设置": true,
+  "会话期间阻止恢复": true,
+  "熄屏自动保存": {
+    "id": "75a44f43-7c61-4cde-be2d-6a6afcf83892",
+    "target": 60000,
+    "left": 60000,
+    "task": "阅读",
+    "paused": false,
+    "deadline": 17029633,
+    "wallEnd": 1795613139405,
+    "actual": 60000,
+    "ended": 1795613139405,
+    "complete": true
+  },
+  "点击通知": true,
+  "阅读打卡": true,
+  "源包": "cn.shike.focus.acceptance",
+  "目标包": "cn.shike.focus.acceptance.restore",
+  "目标 APK SHA256": "6d4e3529dcccb726d360b73a7a27114ec17f38f9bb8e1b914115fd29bcf08301",
+  "备份记录数": 4,
+  "备份习惯数": 2,
+  "备份打卡数": 3,
+  "非法日期备份拒绝且数据一致": true,
+  "取消恢复且数据一致": true,
+  "恢复及重启后数据一致": true,
+  "首页": "今日专注 02:30　完成 4 次",
+  "统计": "专注时长 2 分 30 秒"
+}

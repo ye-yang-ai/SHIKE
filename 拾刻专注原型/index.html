@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>拾刻 SHIKE · 专注</title>
+<style>
+:root{color-scheme:light;--ink:#171a1f;--blue:#435ee8;--mint:#2fd6a0;--mute:#616c80;--line:#e3e7f0}*{box-sizing:border-box}body{margin:0;background:#f5f7fc;color:var(--ink);font:16px/1.5 Inter,"Microsoft YaHei",sans-serif}main{width:min(100% - 36px,1040px);margin:auto}header{display:flex;align-items:center;gap:12px;padding:25px 0;border-bottom:1px solid var(--line)}header img{width:40px;height:40px}header strong{font-size:23px}header small{font-size:12px;letter-spacing:2px;color:var(--mute)}time{margin-left:auto;font-size:13px;color:var(--mute)}h1{font-size:clamp(27px,4vw,39px);letter-spacing:-.05em;margin:32px 0 4px}h2{font-size:19px;margin:0}p{margin:0;color:var(--mute)}.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:20px;margin:22px 0 36px;align-items:start}.card{background:white;border:1px solid var(--line);border-radius:22px;padding:24px;box-shadow:0 8px 35px #273c7410}.focus{text-align:center}.task{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:12px;padding-bottom:16px;border-bottom:1px solid var(--line)}select,button{font:inherit}select{max-width:60%;font-weight:600;color:var(--ink);background:#f4f6ff;border:0;padding:8px;border-radius:8px}.ring{width:min(100%,278px);aspect-ratio:1;border-radius:50%;margin:24px auto;display:grid;place-items:center;background:conic-gradient(from 0deg,var(--blue) var(--progress,100%),#e9edfa 0);padding:8px}.inner{width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;border-radius:50%;background:radial-gradient(circle at 50% 90%,#edf2ff,white 75%)}#digits{font:650 clamp(48px,9vw,66px)/1.2 Inter,Arial,sans-serif;letter-spacing:-3px;font-variant-numeric:tabular-nums}#phase{color:var(--mute);font-size:14px}button{cursor:pointer;color:var(--ink);border:0;border-radius:12px;background:#eef1fa;padding:10px 15px}button:hover{filter:brightness(.96)}button:focus-visible,select:focus-visible{outline:3px solid #3858df;outline-offset:3px}.primary{display:block;background:var(--blue);color:white;width:min(100%,310px);margin:18px auto 0;font-weight:650;min-height:50px}.presets{display:flex;gap:8px;justify-content:center}.presets button{font-size:13px}.presets [aria-pressed=true]{background:#e4eaff;color:#2947b8}.links{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:8px}.link{background:transparent;color:#4258af;font-size:14px}.stats{display:flex;gap:12px;margin-top:18px}.stat{background:#eef2ff;padding:14px;border-radius:14px;flex:1}.stat:last-child{background:#e5f8f1}.stat strong{display:block;font:650 26px/1.5 Inter,"Microsoft YaHei",sans-serif}.stat span{font-size:13px;color:#475366}.history{margin-top:16px}.heading{display:flex;align-items:center;justify-content:space-between;gap:6px}#rows{list-style:none;padding:0;margin:12px 0 0}li{border-top:1px solid var(--line);padding:13px 0;display:flex;justify-content:space-between;align-items:center;gap:12px}li small{display:block;color:var(--mute)}.empty{font-size:14px;padding-top:10px}dialog{border:1px solid var(--line);border-radius:20px;width:min(90%,380px);padding:26px;color:var(--ink)}dialog::backdrop{background:#16244855}dialog p{margin-top:10px}[hidden]{display:none!important}@media(max-width:720px){.grid{grid-template-columns:1fr}.card{padding:18px}.ring{max-width:220px;margin:18px auto}header{padding:16px 0}h1{margin-top:20px}}
+</style></head><body><main><header><img alt="" id="logo"><strong>拾刻</strong><small>SHIKE</small><time></time></header><h1>专注时光</h1><p>今天也留一点时间给自己。</p>
+<div class="grid"><section class="card focus"><div class="task"><label for="task">当前任务</label><select id="task"><option>机器学习复习</option><option>阅读</option><option>完成项目</option><option>自由专注</option></select></div>
+<div class="ring"><div class="inner"><span id="digits" role="timer">25:00</span><span id="phase" aria-live="polite">准备开始</span></div></div><div class="presets" aria-label="专注时长"></div><button class="primary" id="action">开始专注</button><div class="links" id="extras" hidden><button class="link" id="end">提前结束</button><button class="link" id="demo">模拟到时</button></div></section>
+<aside><section class="card"><h2>今日概览</h2><div class="stats"><div class="stat"><span>专注时长</span><strong id="total">0 分钟</strong></div><div class="stat"><span>完成次数</span><strong id="count">0 次</strong></div></div></section><section class="card history" id="history" tabindex="-1"><h2>今日记录</h2><p class="empty" id="empty">完成第一段专注后，记录会出现在这里。</p><ul id="rows"></ul></section></aside></div></main>
+<dialog id="modal"><h2 id="mt"></h2><p id="msg"></p><button class="primary" id="accept"></button><button class="link" id="cancel">返回计时</button></dialog>
+<script src="focus-machine.js"></script>
+<script>
+const el=id=>document.getElementById(id);
+const appKey='shike-focus-prototype-v1';
+let state={mode:'idle',minutes:25,task:'机器学习复习',remaining:1500000,deadline:0,records:[]};
+try{const saved=JSON.parse(localStorage.getItem(appKey));if(saved && Array.isArray(saved.records))state=saved}catch{}
+let persistent=true;
+function save(){try{localStorage.setItem(appKey,JSON.stringify(state))}catch{persistent=false}}
+const duration=ms=>ms>=60000?Math.floor(ms/60000)+' 分钟':Math.floor(ms/1000)+' 秒';
+const dateLabel=d=>d.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
+function left(){return FocusMachine.remaining(state,Date.now())}
+function dispatch(event){
+ const next=FocusMachine.transition(state,event,Date.now());
+ if(next===state)return;
+ state=next;
+ save();
+ draw();
+}
+function isResult(){return state.mode==='completed'||state.mode==='interrupted'}
+let modalAction;
+function dialog(title,msg,button,fn,canCancel=false){const m=el('modal');if(m.open)m.close();el('mt').textContent=title;el('msg').textContent=msg;el('accept').textContent=button;el('cancel').hidden=!canCancel;modalAction=fn;m.showModal()}
+el('accept').onclick=()=>{el('modal').close();modalAction()};
+el('cancel').onclick=()=>el('modal').close();
+function showResult(){
+ const record=state.records[0];
+ dialog(record.complete?'专注完成':'已提前结束',
+   record.task+' · '+duration(record.ms)+(record.demo?'（模拟）':'')+'。'+(persistent?'记录已保存。':'记录保存在当前页面。'),
+   '查看今日记录',()=>{
+     dispatch('acknowledge');
+     el('history').focus();
+     el('history').scrollIntoView({block:'center',behavior:'smooth'});
+   });
+}
+el('modal').addEventListener('cancel',event=>{
+ if(isResult()){event.preventDefault();el('modal').close();dispatch('acknowledge')}
+});
+el('task').onchange=e=>{state.task=e.target.value;save()};
+for(const n of [25,45,60]){const b=document.createElement('button');b.textContent=n+' 分钟';b.value=n;b.onclick=()=>{state.minutes=n;state.remaining=n*60000;save();draw()};document.querySelector('.presets').append(b)}
+el('action').onclick=()=>dispatch({idle:'start',running:'pause',paused:'resume'}[state.mode]);
+el('end').onclick=()=>dialog('提前结束本次专注？','已投入的时间会计入今日时长，本次完成次数不增加。','保存并结束',()=>dispatch('stop'),true);
+el('demo').onclick=()=>dialog('模拟倒计时结束？','将生成一条标有「模拟」的完整专注记录，用于体验统计变化。','模拟完成',()=>dispatch('simulate'),true);
+function clock(){const rem=left();if(!rem&&state.mode==='running')return dispatch('expire');const sec=Math.ceil(rem/1000);el('digits').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');document.querySelector('.ring').style.setProperty('--progress',(100*rem/(state.minutes*60000))+'%')}
+function draw(){const idle=state.mode==='idle';el('task').value=state.task;el('task').disabled=!idle;document.querySelector('.presets').hidden=!idle;
+ document.querySelectorAll('.presets button').forEach(b=>b.setAttribute('aria-pressed',String(+b.value===state.minutes)));
+ el('extras').hidden=idle||isResult();el('action').hidden=isResult();el('action').textContent={idle:'开始专注',running:'暂停',paused:'继续专注'}[state.mode];el('phase').textContent={idle:'准备开始',running:'正在专注',paused:'已暂停',completed:'已完成',interrupted:'已提前结束'}[state.mode];
+ const now=new Date();document.querySelector('time').textContent=dateLabel(now);const rows=state.records.filter(r=>new Date(r.time).toDateString()===now.toDateString());
+ el('total').textContent=rows.length?duration(rows.reduce((s,r)=>s+r.ms,0)):'0 分钟';el('count').textContent=rows.filter(r=>r.complete).length+' 次';el('empty').hidden=rows.length>0;el('rows').replaceChildren();
+ for(const r of rows){const li=document.createElement('li'),a=document.createElement('span'),s=document.createElement('small'),b=document.createElement('b');a.textContent=r.task;s.textContent=new Date(r.time).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+' · '+(r.complete?'已完成':'提前结束')+(r.demo?' · 模拟':'');a.append(s);b.textContent=duration(r.ms);li.append(a,b);el('rows').append(li)}
+ if(isResult())showResult();
+ clock()
+}
+el('logo').src='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2Ij48dGl0bGU+5ou+5Yi7IEEg5pe26Ze0546vIOaVtOeQhuiNieWbvjwvdGl0bGU+PHJlY3Qgd2lkdGg9IjI1NiIgaGVpZ2h0PSIyNTYiIHJ4PSI1MiIgZmlsbD0iIzE3MUExRiIvPjxwYXRoIGQ9Ik0xNTAgNjdhNjAgNjAgMCAxIDAgMzAgMzAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxNyIvPjxwYXRoIGQ9Im0xMzIgMTIwIDQzLTQ3IiBmaWxsPSJub25lIiBzdHJva2U9IiM0QjZCRkIiIHN0cm9rZS13aWR0aD0iMTciLz48L3N2Zz4=';
+draw();setInterval(clock,250);document.addEventListener('visibilitychange',()=>{if(!document.hidden)draw()})
+</script></body></html>

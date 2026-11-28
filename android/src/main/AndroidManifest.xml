@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.shike.focus" android:versionCode="6" android:versionName="0.6">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33"/>
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <application android:label="拾刻" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+    <receiver android:name="cn.shike.focus.FocusAlarm" android:exported="false"/>
+    <activity android:name="cn.shike.focus.MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+  </application>
+</manifest>
